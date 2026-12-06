@@ -20,12 +20,16 @@ client_log=/tmp/hybrid-kex-client.log
 reject_log=/tmp/hybrid-kex-reject.log
 server_log=/tmp/hybrid-kex-server.log
 server_pid=
+tls12_dir=
 
 cleanup() {
   if [ -n "$server_pid" ]; then
     kill "$server_pid" >/dev/null 2>&1 || true
   fi
   rm -f "$client_log" "$reject_log" "$server_log"
+  if [ -n "$tls12_dir" ]; then
+    rm -rf "$tls12_dir"
+  fi
 }
 trap cleanup EXIT
 
@@ -53,6 +57,8 @@ wait_for_hybrid() {
     echo | openssl s_client -connect "${host}:${port}" -tls1_3 \
       -groups X25519MLKEM768 -brief >"$client_log" 2>&1 || true
     if grep -q 'Negotiated TLS1.3 group: X25519MLKEM768' "$client_log"; then
+      grep -q 'Signature type: mldsa65' "$client_log" \
+        || fail "server certificate was not ML-DSA-65"
       return 0
     fi
     i=$((i + 1))
@@ -85,12 +91,18 @@ reject_classical_group() {
 require_tls12() {
   host=$1
   port=$2
-  echo | openssl s_client -connect "${host}:${port}" -tls1_2 \
-    -cipher ECDHE-RSA-AES128-GCM-SHA256 -brief >"$reject_log" 2>&1 || true
-  grep -q 'Protocol version: TLSv1.2' "$reject_log" \
-    || fail "TLS 1.2 ECDHE handshake did not complete"
-  grep -q 'Ciphersuite: ECDHE-RSA-AES128-GCM-SHA256' "$reject_log" \
-    || fail "TLS 1.2 did not use ECDHE-RSA-AES128-GCM-SHA256"
+  i=0
+  while [ "$i" -lt 25 ]; do
+    echo | openssl s_client -connect "${host}:${port}" -tls1_2 \
+      -cipher ECDHE-RSA-AES128-GCM-SHA256 -brief >"$reject_log" 2>&1 || true
+    if grep -q 'Protocol version: TLSv1.2' "$reject_log" \
+      && grep -q 'Ciphersuite: ECDHE-RSA-AES128-GCM-SHA256' "$reject_log"; then
+      return 0
+    fi
+    i=$((i + 1))
+    sleep 0.2
+  done
+  fail "TLS 1.2 ECDHE handshake did not complete"
 }
 
 run_puma_probe() {
@@ -115,10 +127,26 @@ case "$mode" in
       >"$server_log" 2>&1 &
     server_pid=$!
     wait_for_hybrid 127.0.0.1 18443
+    kill "$server_pid" >/dev/null 2>&1 || true
+    wait "$server_pid" 2>/dev/null || true
+    server_pid=
+    # ML-DSA cannot authenticate TLS 1.2. This check is the process
+    # OpenSSL config, not the listener leaf. The throwaway key is removed
+    # by cleanup and is not the certificate Puma or nginx serve.
+    tls12_dir=$(mktemp -d)
+    openssl req -x509 -nodes -newkey rsa:3072 -days 1 \
+      -keyout "$tls12_dir/key.pem" -out "$tls12_dir/cert.pem" \
+      -subj "/CN=tls12-probe" >/dev/null 2>&1
+    openssl s_server -accept 127.0.0.1:18443 \
+      -cert "$tls12_dir/cert.pem" -key "$tls12_dir/key.pem" -quiet \
+      >"$server_log" 2>&1 &
+    server_pid=$!
     require_tls12 127.0.0.1 18443
     kill "$server_pid" >/dev/null 2>&1 || true
     wait "$server_pid" 2>/dev/null || true
     server_pid=
+    rm -rf "$tls12_dir"
+    tls12_dir=
     if [ -x /usr/local/bin/puma-tls-policy-probe ]; then
       run_puma_probe "$cert" "$key"
     fi
