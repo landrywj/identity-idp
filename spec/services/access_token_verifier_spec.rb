@@ -111,7 +111,9 @@ RSpec.describe AccessTokenVerifier do
           expect(result_identity).to be_nil
           expect(response.errors[:dpop_proof]).to eq(['dpop_bearer_presented'])
           expect(verifier.error_message).to eq('dpop_bearer_presented')
-          expect(verifier.www_authenticate).to eq('DPoP algs="ES256 RS256", error="invalid_token"')
+          expect(verifier.www_authenticate).to eq(
+            'DPoP algs="ES256 RS256 ES384", error="invalid_token"',
+          )
         end
 
         it 'does not read the binding record' do
@@ -132,7 +134,7 @@ RSpec.describe AccessTokenVerifier do
             expect(response.success?).to eq(false)
             expect(response.errors[:dpop_proof]).to eq(['dpop_token_unbound'])
             expect(verifier.www_authenticate).to eq(
-              'DPoP algs="ES256 RS256", error="invalid_token"',
+              'DPoP algs="ES256 RS256 ES384", error="invalid_token"',
             )
           end
         end
@@ -144,7 +146,7 @@ RSpec.describe AccessTokenVerifier do
             expect(response.success?).to eq(false)
             expect(response.errors[:dpop_proof]).to eq(['dpop_proof_missing'])
             expect(verifier.www_authenticate).to eq(
-              'DPoP algs="ES256 RS256", error="invalid_dpop_proof"',
+              'DPoP algs="ES256 RS256 ES384", error="invalid_dpop_proof"',
             )
           end
         end

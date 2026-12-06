@@ -144,6 +144,44 @@ RSpec.describe OpenidConnectClientAssertionValidator do
       end
     end
 
+    context 'with an RSA certificate and a P-384 certificate' do
+      let(:p384_key) { OpenSSL::PKey::EC.generate('secp384r1') }
+
+      before do
+        service_provider.update!(
+          certs: ['saml_test_sp', self_signed_certificate(p384_key).to_pem],
+        )
+      end
+
+      it 'accepts an RS256 assertion from the existing RSA certificate' do
+        expect(validator.valid?).to eq(true)
+      end
+
+      it 'accepts an ES384 assertion from the P-384 certificate' do
+        rotated = described_class.new(
+          client_assertion: JWT.encode(jwt_payload, p384_key, 'ES384'),
+          client_id:,
+          service_provider:,
+          audience_url:,
+        )
+
+        expect(rotated.valid?).to eq(true)
+      end
+    end
+
+    context 'with a P-256 certificate' do
+      let(:p256_key) { OpenSSL::PKey::EC.generate('prime256v1') }
+      let(:client_assertion) { JWT.encode(jwt_payload, p256_key, 'ES256') }
+
+      before do
+        service_provider.update!(certs: [self_signed_certificate(p256_key).to_pem])
+      end
+
+      it 'rejects ES256' do
+        expect(validator.valid?).to eq(false)
+      end
+    end
+
     context 'when signed by an unknown key' do
       let(:client_private_key) { OpenSSL::PKey::RSA.new(2048) }
 
@@ -156,5 +194,17 @@ RSpec.describe OpenidConnectClientAssertionValidator do
         )
       end
     end
+  end
+
+  def self_signed_certificate(key)
+    certificate = OpenSSL::X509::Certificate.new
+    certificate.serial = 1
+    certificate.subject = OpenSSL::X509::Name.parse('/CN=partner')
+    certificate.issuer = certificate.subject
+    certificate.public_key = key
+    certificate.not_before = Time.zone.now
+    certificate.not_after = 1.hour.from_now
+    certificate.sign(key, OpenSSL::Digest.new('SHA256'))
+    certificate
   end
 end

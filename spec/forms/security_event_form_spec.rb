@@ -199,6 +199,19 @@ RSpec.describe SecurityEventForm do
       end
     end
 
+    context 'when signed with ES384 and a P-384 certificate' do
+      let(:p384_key) { OpenSSL::PKey::EC.generate('secp384r1') }
+      let(:jwt) { JWT.encode(jwt_payload, p384_key, 'ES384', jwt_headers) }
+
+      before do
+        service_provider.update!(certs: [self_signed_certificate(p384_key).to_pem])
+      end
+
+      it 'is valid' do
+        expect(valid?).to eq(true)
+      end
+    end
+
     context 'JWT' do
       context 'with a body that is not a JWT' do
         let(:jwt) { 'bbb.bbb.bbb' }
@@ -234,7 +247,9 @@ RSpec.describe SecurityEventForm do
 
         it 'is invalid' do
           expect(valid?).to eq(false)
-          expect(form.errors[:jwt]).to include('unsupported algorithm, must be signed with RS256')
+          expect(form.errors[:jwt]).to include(
+            'unsupported algorithm, must be signed with RS256 or ES384',
+          )
           expect(form.error_code).to eq('jwtCrypto')
         end
       end
@@ -383,5 +398,17 @@ RSpec.describe SecurityEventForm do
         end
       end
     end
+  end
+
+  def self_signed_certificate(key)
+    certificate = OpenSSL::X509::Certificate.new
+    certificate.serial = 1
+    certificate.subject = OpenSSL::X509::Name.parse('/CN=partner')
+    certificate.issuer = certificate.subject
+    certificate.public_key = key
+    certificate.not_before = Time.zone.now
+    certificate.not_after = 1.hour.from_now
+    certificate.sign(key, OpenSSL::Digest.new('SHA256'))
+    certificate
   end
 end

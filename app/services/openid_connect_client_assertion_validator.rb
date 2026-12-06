@@ -37,7 +37,7 @@ class OpenidConnectClientAssertionValidator
       err = nil
       payload, _headers = JWT.decode(
         client_assertion, ssl_cert.public_key, true,
-        algorithm: 'RS256', iss: client_id,
+        algorithm: PartnerCrypto::SIGNATURE_ALGORITHMS, iss: client_id,
         verify_iss: true, sub: client_id,
         verify_sub: true
       )

@@ -39,14 +39,14 @@ module IdpSignatures
   # Refuses an undersized key only for deployed artifacts. Checked-in
   # examples are RSA-2048 and are loaded outside the datacenter, including
   # when Rails.env is production locally.
-  def enforce_rsa!(key, minimum_bits:, label:, enforce: nil)
+  def enforce_rsa!(key, minimum_bits:, label:, enforce: nil, reason: nil)
     return unless applied?(enforce)
     return if rsa_at_least?(key, minimum_bits)
 
     bits = key.is_a?(OpenSSL::PKey::RSA) ? key.n.num_bits : 'not-rsa'
-    raise "#{label} must be RSA-#{minimum_bits} or larger until jwt and " \
-          "saml_idp can verify ML-DSA (got #{bits}). Example RSA-2048 " \
-          'files are not production keys.'
+    why = reason || 'until jwt and saml_idp can verify ML-DSA'
+    raise "#{label} must be RSA-#{minimum_bits} or larger #{why} " \
+          "(got #{bits}). Example RSA-2048 files are not production keys."
   end
 
   def rsa_at_least?(key, minimum_bits)

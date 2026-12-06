@@ -4,7 +4,8 @@ module OpenidConnect
   # Encrypts a payload for one service provider as a compact JWE (RFC 7516 §3.1, §7.1) that only
   # that service provider can read.
   class JweEncryptor
-    ALG = 'RSA-OAEP'
+    # RSA-OAEP-256 is OpenSSL OAEP with SHA-256. jwe has no ML-KEM alg.
+    ALG = PartnerCrypto::JWE_ALG
     ENC = 'A256GCM'
     ZIP = 'DEF'
 
@@ -38,6 +39,10 @@ module OpenidConnect
                 "no usable RSA public key registered for #{service_provider.issuer}"
         end
 
+        PartnerCrypto.enforce_transport_key!(
+          key,
+          label: "encryption key for #{service_provider.issuer}",
+        )
         key
       end
     end

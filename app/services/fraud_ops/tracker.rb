@@ -89,6 +89,7 @@ module FraudOps
     end
 
     def to_jwe(event:, issuer:, public_key:)
+      PartnerCrypto.enforce_transport_key!(public_key, label: 'Fraud ops encryption key')
       jwk = JWT::JWK.new(public_key)
 
       JWE.encrypt(
@@ -96,7 +97,7 @@ module FraudOps
         public_key,
         typ: 'secevent+jwe',
         zip: 'DEF',
-        alg: 'RSA-OAEP',
+        alg: PartnerCrypto::JWE_ALG,
         enc: 'A256GCM',
         kid: jwk.kid,
       )

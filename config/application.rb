@@ -20,6 +20,7 @@ require_relative '../lib/identity_cors'
 require_relative '../lib/version_headers'
 require_relative '../lib/idp/constants'
 require_relative '../lib/idp_signatures'
+require_relative '../lib/partner_crypto'
 require_relative '../lib/token_exchange/constants'
 
 Bundler.require(*Rails.groups)

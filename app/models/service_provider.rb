@@ -83,6 +83,9 @@ class ServiceProvider < ApplicationRecord
     IdentityConfig.store.attempts_api_enabled && attempts_config.present?
   end
 
+  # Attempts events are encrypted to this RSA key. jwe has no ML-KEM
+  # path, so the key stays RSA. Encryption requires RSA-3072 in a
+  # datacenter. Checked-in examples are smaller and are still loaded here.
   def attempts_public_key
     if attempts_config.present? && attempts_config['keys'].present?
       OpenSSL::PKey::RSA.new(attempts_config['keys'].first)

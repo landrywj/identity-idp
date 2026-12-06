@@ -24,7 +24,7 @@ RSpec.describe IdpSignatures do
           label: 'OIDC primary signing key',
           enforce: true,
         )
-      end.to raise_error(RuntimeError, /RSA-3072/)
+      end.to raise_error(RuntimeError, /RSA-3072.*ML-DSA/)
     end
 
     it 'does not treat the checked-in OIDC example as a production key' do

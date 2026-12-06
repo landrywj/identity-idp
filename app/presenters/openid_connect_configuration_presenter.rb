@@ -36,8 +36,10 @@ class OpenidConnectConfigurationPresenter
     {
       id_token_signing_alg_values_supported: IdpSignatures::OIDC_VERIFICATION_ALGORITHMS.dup,
       token_endpoint_auth_methods_supported: %w[private_key_jwt],
-      # Partner private_key_jwt is unchanged. This rotation is IdP signatures.
-      token_endpoint_auth_signing_alg_values_supported: %w[RS256],
+      # RS256 stays so a partner with an existing RSA certificate can still
+      # authenticate. ES384 is available once that partner rotates to P-384.
+      token_endpoint_auth_signing_alg_values_supported:
+        PartnerCrypto::SIGNATURE_ALGORITHMS.dup,
       userinfo_encryption_alg_values_supported: [OpenidConnect::JweEncryptor::ALG],
       userinfo_encryption_enc_values_supported: [OpenidConnect::JweEncryptor::ENC],
     }

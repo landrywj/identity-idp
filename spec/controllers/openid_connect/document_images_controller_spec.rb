@@ -87,7 +87,7 @@ RSpec.describe OpenidConnect::DocumentImagesController do
           expect(response.media_type).to eq('application/jose')
           header = JSON.parse(Base64.urlsafe_decode64(response.body.split('.').first))
           expect(header).to include(
-            'alg' => 'RSA-OAEP', 'enc' => 'A256GCM', 'zip' => 'DEF', 'cty' => 'image/jpeg',
+            'alg' => 'RSA-OAEP-256', 'enc' => 'A256GCM', 'zip' => 'DEF', 'cty' => 'image/jpeg',
             'kid' => JWT::JWK.new(private_key.public_key).kid
           )
           expect(header).not_to have_key('typ')
