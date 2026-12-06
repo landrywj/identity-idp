@@ -6,6 +6,13 @@ class ThreatMetrixJsVerificationJob < ApplicationJob
   # Ignorable configuration error
   class ConfigurationError < StandardError; end
 
+  # The vendor script is verified with SHA-256 and the RSA key in
+  # lexisnexis_threatmetrix_js_public_cert. That production certificate is
+  # not in this repository, so the modulus is unknown. The spec fixture is
+  # an RSA-2048 key and is not the vendor certificate.
+  JS_SIGNATURE_DIGEST = 'SHA256'
+  ALLOWED_RSA_KEY_OIDS = %w[rsaEncryption RSA].freeze
+
   def perform(session_id: SecureRandom.uuid)
     org_id = IdentityConfig.store.lexisnexis_threatmetrix_org_id
     js = nil
@@ -78,8 +85,17 @@ class ThreatMetrixJsVerificationJob < ApplicationJob
     return false if signature.nil?
 
     public_key = cert&.public_key
-    return false if public_key.nil?
+    return false unless allowed_rsa_public_key?(public_key)
 
-    public_key.verify('SHA256', signature, js)
+    public_key.verify(JS_SIGNATURE_DIGEST, signature, js)
+  end
+
+  private
+
+  def allowed_rsa_public_key?(public_key)
+    return false if public_key.nil?
+    return true if public_key.is_a?(OpenSSL::PKey::RSA)
+
+    public_key.respond_to?(:oid) && ALLOWED_RSA_KEY_OIDS.include?(public_key.oid)
   end
 end

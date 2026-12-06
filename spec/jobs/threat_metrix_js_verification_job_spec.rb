@@ -5,6 +5,8 @@ RSpec.describe ThreatMetrixJsVerificationJob, type: :job do
   let(:threatmetrix_org_id) { 'ABCD1234' }
   let(:threatmetrix_session_id) { 'some-session-id' }
 
+  # RSA-2048 fixture only. The production ThreatMetrix certificate is not in
+  # this repository, and the job does not treat this modulus as the vendor key.
   let(:threatmetrix_signing_key) do
     OpenSSL::PKey::RSA.new 2048
   end
@@ -199,6 +201,61 @@ RSpec.describe ThreatMetrixJsVerificationJob, type: :job do
               signature: signature,
               valid: true,
               http_status: 200,
+            )
+          end
+
+          perform
+        end
+
+        it 'accepts the RSA-2048 fixture because the production modulus is unknown' do
+          expect(threatmetrix_signing_key.n.num_bits).to eq(2048)
+
+          expect(instance.logger).to receive(:info) do |message|
+            expect(JSON.parse(message, symbolize_names: true)).to include(valid: true)
+          end
+
+          perform
+        end
+      end
+
+      context 'when the signature is SHA-1' do
+        let(:signature) { threatmetrix_signing_key.sign('SHA1', js).unpack1('H*') }
+
+        it 'rejects the signature' do
+          expect(instance.logger).to receive(:info) do |message|
+            expect(JSON.parse(message, symbolize_names: true)).to include(
+              name: 'ThreatMetrixJsVerification',
+              valid: false,
+              js: js,
+            )
+          end
+
+          perform
+        end
+      end
+
+      context 'when the certificate key is not RSA' do
+        let(:threatmetrix_signing_key) { OpenSSL::PKey::EC.generate('prime256v1') }
+        let(:threatmetrix_signing_certificate) do
+          name = OpenSSL::X509::Name.parse('/CN=signing')
+          cert = OpenSSL::X509::Certificate.new
+          cert.version = 2
+          cert.serial = 0
+          cert.not_before = Time.zone.now
+          cert.not_after = threatmetrix_signing_cert_expiry
+          cert.public_key = threatmetrix_signing_key
+          cert.subject = name
+          cert.issuer = name
+          cert.sign threatmetrix_signing_key, 'SHA1'
+          cert.to_pem
+        end
+
+        it 'rejects a SHA-256 signature from a non-RSA key' do
+          expect(instance.logger).to receive(:info) do |message|
+            expect(JSON.parse(message, symbolize_names: true)).to include(
+              name: 'ThreatMetrixJsVerification',
+              valid: false,
+              js: js,
             )
           end
 

@@ -106,6 +106,7 @@ module DocAuth
               cert_enabled: IdentityConfig.store.aamva_cert_enabled,
               private_key: IdentityConfig.store.aamva_private_key,
               public_key: IdentityConfig.store.aamva_public_key,
+              security_token_signature: IdentityConfig.store.aamva_security_token_signature,
               verification_request_timeout:
                 IdentityConfig.store.aamva_verification_request_timeout,
               verification_url: IdentityConfig.store.aamva_verification_url,

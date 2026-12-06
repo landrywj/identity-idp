@@ -33,6 +33,13 @@ module IdentityConfig
     config.add(:aamva_cert_enabled, type: :boolean)
     config.add(:aamva_private_key, type: :string)
     config.add(:aamva_public_key, type: :string)
+    # rsa_sha256 is the default for new configuration (RSA-3072).
+    # rsa_sha1_compatibility is the live Authenticate.svc signature.
+    config.add(
+      :aamva_security_token_signature,
+      type: :symbol,
+      enum: [:rsa_sha256, :rsa_sha1_compatibility],
+    )
     config.add(:aamva_supported_jurisdictions, type: :json)
     config.add(:aamva_verification_request_timeout, type: :float)
     config.add(:aamva_verification_url)

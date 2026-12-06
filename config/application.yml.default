@@ -19,6 +19,7 @@ aamva_auth_url: 'https://example.org:12345/auth/url'
 aamva_cert_enabled: true
 aamva_private_key: ''
 aamva_public_key: ''
+aamva_security_token_signature: 'rsa_sha256'
 aamva_supported_jurisdictions: '["AL","AR","AZ","CO","CT","DC","DE","FL","GA","HI","IA","ID","IL","IN","KS","KY","MA","MD","ME","MI","MO","MS","MT","NC","ND","NE","NH","NJ","NM","NV","OH","OK","OR","PA","RI","SC","SD","TN","TX","VA","VT","WA","WI","WV","WY"]'
 aamva_verification_request_timeout: 5.0
 aamva_verification_url: https://example.org:12345/verification/url
@@ -696,6 +697,11 @@ development:
 #
 production:
   aamva_auth_url: 'https://authentication-cert.aamva.org/Authentication/Authenticate.svc'
+  # This URL is the live AAMVA authentication service. The client has only
+  # ever sent rsa-sha1 here, and there is no algorithm negotiation. Keep that
+  # signature on the named compatibility path. rsa_sha256 (RSA-3072) is the
+  # default for new configuration.
+  aamva_security_token_signature: 'rsa_sha1_compatibility'
   aamva_verification_url: 'https://verificationservices-cert.aamva.org:18449/dldv/2.1/online'
   disable_email_sending: false
   email_registrations_per_ip_track_only_mode: true

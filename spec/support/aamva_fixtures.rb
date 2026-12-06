@@ -8,39 +8,44 @@ module AamvaFixtures
       public_key: Base64.strict_encode64(aamva_public_key.to_der),
       verification_url: 'https://verificationservices-primary.example.com:18449/dldv/2.1/valuefree',
       auth_url: 'https://authentication-cert.example.com/Authentication/Authenticate.svc',
+      security_token_signature: :rsa_sha256,
     )
   end
 
+  # RSA-3072 matches the rsa_sha256 security-token default. This is a test
+  # key, not a production AAMVA key.
   def self.aamva_private_key
-    @aamva_private_key ||= OpenSSL::PKey::RSA.new(2048)
+    @aamva_private_key ||= OpenSSL::PKey::RSA.new(3072)
   end
 
   def self.aamva_public_key
-    @aamva_public_key ||= begin
-      current_time = Time.zone.now
-      cert = OpenSSL::X509::Certificate.new
-      cert.subject = cert.issuer = OpenSSL::X509::Name.parse('/C=BE/O=Test/OU=Test/CN=Test')
-      cert.not_before = current_time
-      cert.not_after = current_time + 365 * 24 * 60 * 60
-      cert.public_key = aamva_private_key.public_key
-      cert.serial = 0x0
-      cert.version = 2
+    @aamva_public_key ||= certificate_for(aamva_private_key)
+  end
 
-      ef = OpenSSL::X509::ExtensionFactory.new
-      ef.subject_certificate = cert
-      ef.issuer_certificate = cert
-      cert.extensions = [
-        ef.create_extension('basicConstraints', 'CA:TRUE', true),
-        ef.create_extension('subjectKeyIdentifier', 'hash'),
-      ]
-      cert.add_extension ef.create_extension(
-        'authorityKeyIdentifier',
-        'keyid:always,issuer:always',
-      )
+  def self.certificate_for(private_key)
+    current_time = Time.zone.now
+    cert = OpenSSL::X509::Certificate.new
+    cert.subject = cert.issuer = OpenSSL::X509::Name.parse('/C=BE/O=Test/OU=Test/CN=Test')
+    cert.not_before = current_time
+    cert.not_after = current_time + 365 * 24 * 60 * 60
+    cert.public_key = private_key.public_key
+    cert.serial = 0x0
+    cert.version = 2
 
-      cert.sign aamva_private_key, OpenSSL::Digest.new('SHA256')
-      cert
-    end
+    ef = OpenSSL::X509::ExtensionFactory.new
+    ef.subject_certificate = cert
+    ef.issuer_certificate = cert
+    cert.extensions = [
+      ef.create_extension('basicConstraints', 'CA:TRUE', true),
+      ef.create_extension('subjectKeyIdentifier', 'hash'),
+    ]
+    cert.add_extension ef.create_extension(
+      'authorityKeyIdentifier',
+      'keyid:always,issuer:always',
+    )
+
+    cert.sign private_key, OpenSSL::Digest.new('SHA256')
+    cert
   end
 
   def self.aamva_test_data

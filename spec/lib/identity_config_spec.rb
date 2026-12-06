@@ -45,6 +45,18 @@ RSpec.describe IdentityConfig do
     end
   end
 
+  describe 'aamva_security_token_signature' do
+    it 'defaults new configuration to rsa-sha256 and keeps the live endpoint compatible' do
+      expect(default_yaml_config['aamva_security_token_signature']).to eq('rsa_sha256')
+      expect(default_yaml_config['production']['aamva_security_token_signature']).to eq(
+        'rsa_sha1_compatibility',
+      )
+      expect(default_yaml_config['production']['aamva_auth_url']).to eq(
+        'https://authentication-cert.aamva.org/Authentication/Authenticate.svc',
+      )
+    end
+  end
+
   describe 'idv_contact_phone_number' do
     it 'has config value for contact phone number' do
       contact_number = Identity::Hostdata.config.idv_contact_phone_number
