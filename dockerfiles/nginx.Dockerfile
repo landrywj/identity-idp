@@ -1,7 +1,18 @@
 FROM public.ecr.aws/docker/library/alpine:3.24
 
-RUN apk upgrade --no-cache
-RUN apk add --no-cache jq curl nginx nginx-mod-http-headers-more openssl
+# Pin the TLS stack. Alpine 3.24 nginx 1.30 is linked to OpenSSL 3.5,
+# which implements the X25519MLKEM768 hybrid group.
+RUN apk upgrade --no-cache \
+ && apk add --no-cache \
+      jq \
+      curl \
+      nginx=1.30.8-r2 \
+      nginx-mod-http-headers-more=1.30.8-r2 \
+      openssl=3.5.10-r0 \
+      libssl3=3.5.10-r0 \
+      libcrypto3=3.5.10-r0 \
+ && openssl version | grep -F 'OpenSSL 3.5.10' \
+ && openssl list -tls-groups | grep -q X25519MLKEM768
 
 COPY ./dockerfiles/update-ips.sh /update-ips.sh
 COPY ./dockerfiles/nginx-prod.conf /etc/nginx/nginx.conf
@@ -24,5 +35,16 @@ RUN openssl req -x509 -sha256 -nodes -newkey rsa:2048 -days 1825 \
     -out /keys/localhost.crt \
     -subj "/C=US/ST=Fake/L=Fakerton/O=Dis/CN=localhost" && \
     chmod 644 /keys/localhost.key /keys/localhost.crt
+
+COPY scripts/prove-tls-hybrid-handshake /usr/local/bin/prove-tls-hybrid-handshake
+# nginx -t loads ssl_ecdh_curve. The handshake then proves the listener
+# negotiates the hybrid group and still accepts TLS 1.2.
+RUN chmod 755 /usr/local/bin/prove-tls-hybrid-handshake \
+ && nginx -t \
+ && (nginx & pid=$!; \
+     status=0; \
+     /usr/local/bin/prove-tls-hybrid-handshake connect 127.0.0.1 8443 'OpenSSL 3.5.10' || status=$?; \
+     kill "$pid" || true; \
+     exit "$status")
 
 ENTRYPOINT ["/usr/sbin/nginx"]
