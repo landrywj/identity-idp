@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Config check for the deploy image's git SSH KEX. Image builds run
+# scripts/prove-ssh-hybrid-kex, which needs the image openssh-client.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+deploy="$root/dockerfiles/idp_deploy.Dockerfile"
+prove="$root/scripts/prove-ssh-hybrid-kex"
+hybrid='mlkem768x25519-sha256'
+pin="-o KexAlgorithms=^${hybrid}"
+
+fail() {
+  echo "ssh hybrid kex check: $*" >&2
+  exit 1
+}
+
+require_fixed() {
+  local file="$1"
+  local text="$2"
+  grep -F -q -- "$text" "$file" || fail "$file is missing: $text"
+}
+
+require_fixed "$deploy" \
+  "GIT_SSH_COMMAND='ssh -i private_key_file -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new ${pin}'"
+require_fixed "$deploy" "git clone --depth 1 git@github.com:18F/identity-idp-config.git"
+require_fixed "$deploy" "openssh-client"
+require_fixed "$deploy" "/usr/local/bin/prove-ssh-hybrid-kex"
+require_fixed "$deploy" "apt-get purge -y openssh-server"
+require_fixed "$deploy" "rm -f /usr/sbin/policy-rc.d /etc/ssh/ssh_host_*"
+require_fixed "$prove" "hybrid=${hybrid}"
+require_fixed "$prove" 'kex_opt="KexAlgorithms=^${hybrid}"'
+require_fixed "$prove" "classical=curve25519-sha256"
+
+pin_count=$(grep -c -F -- "$pin" "$deploy")
+[ "$pin_count" -eq 1 ] || fail "expected one KEX pin in the deploy Dockerfile (found ${pin_count})"
+
+# A list that does not start with ^ replaces OpenSSH's defaults and drops
+# classical-only KEX. The caret only moves the hybrid to the front.
+if grep -E -q "KexAlgorithms=${hybrid}(,|[[:space:]]|'|\")" "$deploy"; then
+  fail "KexAlgorithms replaces the default list instead of preferring the hybrid"
+fi
+if grep -E -q 'KexAlgorithms=-' "$deploy"; then
+  fail "KexAlgorithms removes algorithms"
+fi
+
+echo "ssh hybrid kex config ok"

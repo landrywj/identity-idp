@@ -44,6 +44,22 @@ RUN apt-get update -qq && \
     unzip && \
     rm -rf /var/lib/apt/lists/*
 
+# Prove this image's OpenSSH can negotiate mlkem768x25519-sha256 and still
+# fall back to classical curve25519-sha256. openssh-server is installed only
+# for that proof. trixie's openssh-client already implements the hybrid name.
+COPY scripts/prove-ssh-hybrid-kex /usr/local/bin/prove-ssh-hybrid-kex
+RUN chmod 755 /usr/local/bin/prove-ssh-hybrid-kex \
+ && printf '%s\n' '#!/bin/sh' 'exit 101' > /usr/sbin/policy-rc.d \
+ && chmod 755 /usr/sbin/policy-rc.d \
+ && apt-get update -qq \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server \
+ && /usr/local/bin/prove-ssh-hybrid-kex \
+ && DEBIAN_FRONTEND=noninteractive apt-get purge -y openssh-server \
+ && DEBIAN_FRONTEND=noninteractive apt-get autoremove -y \
+ && rm -rf /var/lib/apt/lists/* \
+ && rm -f /usr/sbin/policy-rc.d /etc/ssh/ssh_host_* \
+ && ssh -Q kex | grep -qx 'mlkem768x25519-sha256'
+
 # Puma's MiniSSL has no TLS group parameter. SSL_CTX_new applies the
 # system_default Groups line from this file. The RSA leaf below is unchanged.
 COPY dockerfiles/openssl-hybrid-groups.cnf /etc/ssl/openssl-hybrid-groups.cnf
@@ -113,9 +129,10 @@ COPY ./config/application.yml.default.k8s_deploy $RAILS_ROOT/config/application.
 RUN bundle exec rake assets:precompile && rm -r node_modules/ && rm -r .npm-cache/
 
 # get service_providers.yml and related files
+# Prefer mlkem768x25519-sha256. The leading caret keeps classical KEX.
 ARG SERVICE_PROVIDERS_KEY
 RUN echo "$SERVICE_PROVIDERS_KEY" > private_key_file ; chmod 600 private_key_file
-RUN GIT_SSH_COMMAND='ssh -i private_key_file -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new' git clone --depth 1 git@github.com:18F/identity-idp-config.git
+RUN GIT_SSH_COMMAND='ssh -i private_key_file -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o KexAlgorithms=^mlkem768x25519-sha256' git clone --depth 1 git@github.com:18F/identity-idp-config.git
 RUN mkdir -p $RAILS_ROOT/config/ $RAILS_ROOT/public/assets/images
 RUN cp identity-idp-config/*.yml $RAILS_ROOT/config/
 RUN cp -rp identity-idp-config/certs $RAILS_ROOT/
