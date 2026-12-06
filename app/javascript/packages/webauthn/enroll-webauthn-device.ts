@@ -62,19 +62,22 @@ const enum COSEAlgorithm {
 }
 
 /**
- * The subset of possible COSE algorithms supported for use in WebAuthn enrollments.
+ * Registration preference for WebAuthn enrollments. The authenticator uses the
+ * first algorithm it supports. This order matches config/initializers/webauthn.rb.
+ * ES384 (NIST P-384) is preferred. The others stay because enrolled authenticators
+ * in this repository are ES256.
  *
  * @see https://github.com/18F/identity-idp/blob/main/config/initializers/webauthn.rb
  * @see https://github.com/cedarcode/webauthn-ruby/blob/6db9596/lib/webauthn/relying_party.rb#L16
  */
 const SUPPORTED_ALGORITHMS: COSEAlgorithm[] = [
-  COSEAlgorithm.ES256,
   COSEAlgorithm.ES384,
-  COSEAlgorithm.ES512,
+  COSEAlgorithm.ES256,
   COSEAlgorithm.PS256,
+  COSEAlgorithm.RS256,
+  COSEAlgorithm.ES512,
   COSEAlgorithm.PS384,
   COSEAlgorithm.PS512,
-  COSEAlgorithm.RS256,
 ];
 
 async function enrollWebauthnDevice({
