@@ -63,7 +63,7 @@ module PushNotification
       JWT.encode(
         payload,
         AppArtifacts.store.oidc_primary_private_key,
-        'RS256',
+        IdpSignatures::OIDC_SIGNING_ALGORITHM,
         typ: 'secevent+jwt',
         kid: JWT::JWK.new(AppArtifacts.store.oidc_primary_private_key).kid,
       )

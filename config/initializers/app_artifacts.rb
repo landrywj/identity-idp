@@ -43,6 +43,16 @@ secondary_valid =
   )
 raise 'OIDC Secondary Public/Private Keys are invalid' if !secondary_valid
 
+# New ID tokens are signed with the primary key. The secondary key is the
+# previous one: it stays in the JWKS at whatever size it already is so
+# relying parties can still verify tokens in flight. Checked-in examples
+# are RSA-2048 and are not held to the deployed minimum.
+IdpSignatures.enforce_rsa!(
+  AppArtifacts.store.oidc_primary_private_key,
+  minimum_bits: IdpSignatures::OIDC_MIN_RSA_BITS,
+  label: 'OIDC primary signing key',
+)
+
 Rails.application.configure do
   config.oidc_public_key = AppArtifacts.store.oidc_primary_public_key
   config.oidc_private_key = AppArtifacts.store.oidc_primary_private_key

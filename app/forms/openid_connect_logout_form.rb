@@ -97,7 +97,7 @@ class OpenidConnectLogoutForm
     begin
       payload, _headers = JWT.decode(
         id_token_hint, Rails.application.config.oidc_public_key_queue, true,
-        algorithm: 'RS256',
+        algorithm: IdpSignatures::OIDC_VERIFICATION_ALGORITHMS,
         leeway: Float::INFINITY
       ).map(&:with_indifferent_access)
     rescue JWT::DecodeError

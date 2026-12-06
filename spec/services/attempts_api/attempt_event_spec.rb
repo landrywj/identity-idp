@@ -4,7 +4,7 @@ RSpec.describe AttemptsApi::AttemptEvent do
   let(:attempts_api_private_key) { OpenSSL::PKey::RSA.new(2048) }
   let(:attempts_api_public_key) { attempts_api_private_key.public_key }
 
-  let(:signing_key) { OpenSSL::PKey::EC.generate('prime256v1') }
+  let(:signing_key) { OpenSSL::PKey::EC.generate('secp384r1') }
   let(:singing_private_key) { signing_key.private_to_pem }
   let(:signing_public_key) { OpenSSL::PKey::EC.new(signing_key.public_to_pem) }
 
@@ -55,7 +55,7 @@ RSpec.describe AttemptsApi::AttemptEvent do
             decrypted_jwe_payload,
             signing_public_key,
             true,
-            { algorithm: 'ES256' },
+            { algorithm: 'ES384' },
           )
 
           token = decoded_jwe_payload.first
@@ -73,6 +73,22 @@ RSpec.describe AttemptsApi::AttemptEvent do
           )
           expect(event_data['foo']).to eq('bar')
           expect(event_data['occurred_at']).to eq(occurred_at.to_f)
+        end
+
+        it 'refuses to sign with the previous P-256 key' do
+          allow(IdentityConfig.store).to receive(:attempts_api_signing_key).and_return(
+            OpenSSL::PKey::EC.generate('prime256v1').to_pem,
+          )
+
+          expect do
+            subject.to_jwe(
+              issuer: service_provider.issuer,
+              public_key: attempts_api_public_key,
+            )
+          end.to raise_error(
+            AttemptsApi::AttemptEvent::SigningKey::SigningKeyError,
+            /NIST P-384/,
+          )
         end
       end
 
@@ -163,6 +179,31 @@ RSpec.describe AttemptsApi::AttemptEvent do
           expect(decoded_event.session_id).to eq(subject.session_id)
           expect(decoded_event.occurred_at).to eq(subject.occurred_at)
           expect(decoded_event.event_metadata).to eq(subject.event_metadata.symbolize_keys)
+        end
+
+        it 'verifies an event the previous P-256 key signed' do
+          legacy_key = OpenSSL::PKey::EC.generate('prime256v1')
+          allow(IdentityConfig.store).to receive(:attempts_api_legacy_signing_key).and_return(
+            legacy_key.to_pem,
+          )
+          inner = JWT.encode(
+            subject.payload(issuer: service_provider.issuer),
+            legacy_key,
+            'ES256',
+          )
+          jwe = JWE.encrypt(
+            inner,
+            attempts_api_public_key,
+            typ: 'secevent+jwe',
+            zip: 'DEF',
+            alg: 'RSA-OAEP',
+            enc: 'A256GCM',
+          )
+
+          decoded_event = described_class.from_jwe(jwe, attempts_api_private_key)
+
+          expect(decoded_event.jti).to eq(jti)
+          expect(decoded_event.session_id).to eq(session_id)
         end
       end
 

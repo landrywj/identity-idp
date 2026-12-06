@@ -2,29 +2,23 @@
 
 class AttemptsApiCertsPresenter
   def certs
-    {
-      keys: [key].compact,
-    }
+    return { keys: [] } unless IdentityConfig.store.attempts_api_signing_enabled
+
+    { keys: published_keys }
   end
 
   private
 
-  def key
-    if IdentityConfig.store.attempts_api_signing_enabled
-      cert = OpenSSL::PKey::EC.new(signing_key)
-      {
-        alg: 'ES256',
-        use: 'sig',
-      }.merge(JWT::JWK::EC.new(OpenSSL::PKey::EC.new(cert.public_to_pem)).export)
-    end
+  def published_keys
+    signing_key = AttemptsApi::AttemptEvent::SigningKey
+    keys = [jwk(signing_key.signing_key, IdpSignatures::ATTEMPTS_SIGNING_ALGORITHM)]
+    legacy = signing_key.legacy_key
+    keys << jwk(legacy, IdpSignatures::ATTEMPTS_LEGACY_ALGORITHM) if legacy
+    keys
   end
 
-  def signing_key
-    if IdentityConfig.store.attempts_api_signing_key.blank?
-      raise AttemptsApi::AttemptEvent::SigningKey::SigningKeyError,
-            'Attempts API signing key is not configured'
-    end
-
-    IdentityConfig.store.attempts_api_signing_key
+  def jwk(key, algorithm)
+    public_key = OpenSSL::PKey::EC.new(key.public_to_pem)
+    JWT::JWK::EC.new(public_key).export.merge(alg: algorithm, use: 'sig')
   end
 end

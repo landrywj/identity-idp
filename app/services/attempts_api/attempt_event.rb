@@ -38,11 +38,12 @@ module AttemptsApi
       decrypted_event = JWE.decrypt(jwe, private_key)
 
       if IdentityConfig.store.attempts_api_signing_enabled
+        keys, algorithms = SigningKey.verification_material
         parsed_event = JWT.decode(
           decrypted_event,
-          SigningKey.public_key,
+          keys,
           true,
-          { algorithm: 'ES256' },
+          { algorithm: algorithms },
         ).first
       else
         parsed_event = JSON.parse(decrypted_event)
@@ -87,7 +88,11 @@ module AttemptsApi
 
     def signed_payload(issuer:)
       if IdentityConfig.store.attempts_api_signing_enabled
-        JWT.encode(payload(issuer:), SigningKey.private_key, 'ES256')
+        JWT.encode(
+          payload(issuer:),
+          SigningKey.private_key,
+          SigningKey::SIGNING_ALGORITHM,
+        )
       else
         payload(issuer:).to_json
       end
@@ -101,6 +106,8 @@ module AttemptsApi
     module SigningKey
       class SigningKeyError < StandardError; end
 
+      SIGNING_ALGORITHM = IdpSignatures::ATTEMPTS_SIGNING_ALGORITHM
+
       def self.private_key
         OpenSSL::PKey::EC.new(signing_key.private_to_pem)
       end
@@ -109,12 +116,63 @@ module AttemptsApi
         OpenSSL::PKey::EC.new(signing_key.public_to_pem)
       end
 
-      def self.signing_key
-        raise SigningKeyError, 'Attempts API signing key is not configured' if
-          IdentityConfig.store.attempts_api_signing_key.blank?
-
-        OpenSSL::PKey::EC.new(IdentityConfig.store.attempts_api_signing_key)
+      # Current P-384 key, then the previous P-256 key when one is configured.
+      def self.verification_material
+        keys = [public_key]
+        algorithms = [SIGNING_ALGORITHM]
+        legacy = legacy_key
+        if legacy
+          keys << OpenSSL::PKey::EC.new(legacy.public_to_pem)
+          algorithms << IdpSignatures::ATTEMPTS_LEGACY_ALGORITHM
+        end
+        [keys, algorithms]
       end
+
+      def self.signing_key
+        key = read_ec_key(
+          IdentityConfig.store.attempts_api_signing_key,
+          'Attempts API signing key',
+        )
+        assert_curve!(
+          key,
+          [IdpSignatures::ATTEMPTS_CURVE],
+          'Attempts API signing key',
+          'NIST P-384 (ES384)',
+        )
+        key
+      end
+
+      def self.legacy_key
+        pem = IdentityConfig.store.attempts_api_legacy_signing_key
+        return nil if pem.blank?
+
+        key = read_ec_key(pem, 'Attempts API legacy signing key')
+        assert_curve!(
+          key,
+          IdpSignatures::ATTEMPTS_LEGACY_CURVES,
+          'Attempts API legacy signing key',
+          'P-256 (ES256)',
+        )
+        key
+      end
+
+      def self.read_ec_key(pem, label)
+        raise SigningKeyError, "#{label} is not configured" if pem.blank?
+
+        OpenSSL::PKey::EC.new(pem)
+      rescue OpenSSL::PKey::ECError
+        raise SigningKeyError, "#{label} is not an EC key"
+      end
+
+      def self.assert_curve!(key, curves, label, description)
+        return if curves.include?(key.group.curve_name)
+
+        raise SigningKeyError,
+              "#{label} must be #{description} until jwt can verify ML-DSA; " \
+              "got #{key.group.curve_name}"
+      end
+
+      private_class_method :read_ec_key, :assert_curve!
     end
   end
 end

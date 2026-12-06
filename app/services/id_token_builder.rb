@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class IdTokenBuilder
-  JWT_SIGNING_ALGORITHM = 'RS256'
+  JWT_SIGNING_ALGORITHM = IdpSignatures::OIDC_SIGNING_ALGORITHM
   NUM_BYTES_FIRST_128_BITS = 128 / 8
 
   attr_reader :identity, :now
@@ -17,7 +17,7 @@ class IdTokenBuilder
     JWT.encode(
       jwt_payload,
       AppArtifacts.store.oidc_primary_private_key,
-      'RS256',
+      JWT_SIGNING_ALGORITHM,
       kid: JWT::JWK.new(AppArtifacts.store.oidc_primary_private_key).kid,
     )
   end
