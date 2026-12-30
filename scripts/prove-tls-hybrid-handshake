@@ -1,19 +1,23 @@
 #!/bin/sh
-# Prove an OpenSSL 3.5+ TLS stack negotiates X25519MLKEM768 and still
-# accepts a TLS 1.2 ECDHE handshake. Does not generate or store a key.
+# Prove the TLS 1.3 hybrid group policy.
 #
-#   prove-tls-hybrid-handshake s_server CERT KEY VERSION
 #   prove-tls-hybrid-handshake connect HOST PORT VERSION
+#       nginx (or any listener) negotiates X25519MLKEM768 and rejects
+#       TLS 1.2 and a classical TLS 1.3 group.
+#   prove-tls-hybrid-handshake s_server CERT KEY VERSION
+#       The process OpenSSL config still completes TLS 1.2 ECDHE, so
+#       Postgres sslmode=prefer is not forced onto a hybrid-only
+#       handshake. Also runs puma-tls-policy-probe when that binary
+#       is installed.
+#   prove-tls-hybrid-handshake puma CERT KEY VERSION
+#       Puma's context is TLS 1.3 with only X25519MLKEM768.
 #
-# s_server checks the system OpenSSL config (or $OPENSSL_CONF) names the
-# hybrid group, then handshakes with that config. connect handshakes with
-# a server that is already listening, such as nginx during an image build.
+# Does not generate or store a key.
 set -eu
 
-mode="${1:?mode s_server or connect}"
-cnf="${OPENSSL_CONF:-/etc/ssl/openssl.cnf}"
+mode="${1:?mode connect, s_server, or puma}"
 client_log=/tmp/hybrid-kex-client.log
-tls12_log=/tmp/hybrid-kex-tls12.log
+reject_log=/tmp/hybrid-kex-reject.log
 server_log=/tmp/hybrid-kex-server.log
 server_pid=
 
@@ -21,14 +25,14 @@ cleanup() {
   if [ -n "$server_pid" ]; then
     kill "$server_pid" >/dev/null 2>&1 || true
   fi
-  rm -f "$client_log" "$tls12_log" "$server_log"
+  rm -f "$client_log" "$reject_log" "$server_log"
 }
 trap cleanup EXIT
 
 fail() {
   echo "hybrid TLS handshake check failed: $1" >&2
   cat "$client_log" >&2 2>/dev/null || true
-  cat "$tls12_log" >&2 2>/dev/null || true
+  cat "$reject_log" >&2 2>/dev/null || true
   cat "$server_log" >&2 2>/dev/null || true
   exit 1
 }
@@ -57,15 +61,49 @@ wait_for_hybrid() {
   fail "server did not negotiate X25519MLKEM768"
 }
 
+reject_tls12() {
+  host=$1
+  port=$2
+  echo | openssl s_client -connect "${host}:${port}" -tls1_2 \
+    -cipher 'ECDHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES128-GCM-SHA256' \
+    -brief >"$reject_log" 2>&1 || true
+  if grep -q 'Protocol version: TLSv1.2' "$reject_log"; then
+    fail "TLS 1.2 handshake was accepted"
+  fi
+}
+
+reject_classical_group() {
+  host=$1
+  port=$2
+  echo | openssl s_client -connect "${host}:${port}" -tls1_3 \
+    -groups X25519 -brief >"$reject_log" 2>&1 || true
+  if grep -q 'Negotiated TLS1.3 group:' "$reject_log"; then
+    fail "classical TLS 1.3 group was accepted"
+  fi
+}
+
 require_tls12() {
   host=$1
   port=$2
   echo | openssl s_client -connect "${host}:${port}" -tls1_2 \
-    -cipher ECDHE-RSA-AES128-GCM-SHA256 -brief >"$tls12_log" 2>&1 || true
-  grep -q 'Protocol version: TLSv1.2' "$tls12_log" \
-    || fail "TLS 1.2 handshake did not complete"
-  grep -q 'Ciphersuite: ECDHE-RSA-AES128-GCM-SHA256' "$tls12_log" \
+    -cipher ECDHE-RSA-AES128-GCM-SHA256 -brief >"$reject_log" 2>&1 || true
+  grep -q 'Protocol version: TLSv1.2' "$reject_log" \
+    || fail "TLS 1.2 ECDHE handshake did not complete"
+  grep -q 'Ciphersuite: ECDHE-RSA-AES128-GCM-SHA256' "$reject_log" \
     || fail "TLS 1.2 did not use ECDHE-RSA-AES128-GCM-SHA256"
+}
+
+run_puma_probe() {
+  cert=$1
+  key=$2
+  probe=/usr/local/bin/puma-tls-policy-probe
+  stub=/usr/local/lib/puma_http11_stub.so
+  policy=/usr/local/lib/puma_tls_policy.so
+  [ -x "$probe" ] || fail "missing $probe"
+  [ -f "$stub" ] || fail "missing $stub"
+  [ -f "$policy" ] || fail "missing $policy"
+  LD_PRELOAD="$policy${LD_PRELOAD:+:$LD_PRELOAD}" "$probe" "$cert" "$key" "$stub" \
+    || fail "Puma TLS policy probe failed"
 }
 
 case "$mode" in
@@ -73,20 +111,31 @@ case "$mode" in
     cert="${2:?cert}"
     key="${3:?key}"
     require_openssl "${4:?openssl version}"
-    grep -q '^Groups = \*X25519MLKEM768/' "$cnf" \
-      || fail "$cnf does not set the X25519MLKEM768 group"
     openssl s_server -accept 127.0.0.1:18443 -cert "$cert" -key "$key" -quiet \
       >"$server_log" 2>&1 &
     server_pid=$!
     wait_for_hybrid 127.0.0.1 18443
     require_tls12 127.0.0.1 18443
+    kill "$server_pid" >/dev/null 2>&1 || true
+    wait "$server_pid" 2>/dev/null || true
+    server_pid=
+    if [ -x /usr/local/bin/puma-tls-policy-probe ]; then
+      run_puma_probe "$cert" "$key"
+    fi
     ;;
   connect)
     host="${2:?host}"
     port="${3:?port}"
     require_openssl "${4:?openssl version}"
     wait_for_hybrid "$host" "$port"
-    require_tls12 "$host" "$port"
+    reject_tls12 "$host" "$port"
+    reject_classical_group "$host" "$port"
+    ;;
+  puma)
+    cert="${2:?cert}"
+    key="${3:?key}"
+    require_openssl "${4:?openssl version}"
+    run_puma_probe "$cert" "$key"
     ;;
   *)
     fail "unknown mode $mode"

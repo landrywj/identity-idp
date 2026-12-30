@@ -38,7 +38,7 @@ RUN openssl req -x509 -sha256 -nodes -newkey rsa:2048 -days 1825 \
 
 COPY scripts/prove-tls-hybrid-handshake /usr/local/bin/prove-tls-hybrid-handshake
 # nginx -t loads ssl_ecdh_curve. The handshake then proves the listener
-# negotiates the hybrid group and still accepts TLS 1.2.
+# negotiates X25519MLKEM768 and rejects TLS 1.2 and classical X25519.
 RUN chmod 755 /usr/local/bin/prove-tls-hybrid-handshake \
  && nginx -t \
  && (nginx & pid=$!; \

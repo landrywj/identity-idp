@@ -51,13 +51,23 @@ RUN apt-get update && \
     unzip && \
     rm -rf /var/lib/apt/lists/*
 
-# Puma's MiniSSL has no TLS group parameter. SSL_CTX_new applies the
-# system_default Groups line from this file. The RSA leaf below is unchanged.
+# system_default stays broad enough for libpq. Puma's listener uses
+# puma_tls_policy.so. The RSA leaf below is unchanged.
 COPY dockerfiles/openssl-hybrid-groups.cnf /etc/ssl/openssl-hybrid-groups.cnf
 COPY scripts/prove-tls-hybrid-handshake /usr/local/bin/prove-tls-hybrid-handshake
+COPY dockerfiles/puma_tls_policy.c /tmp/puma_tls_policy.c
+COPY dockerfiles/puma_http11_stub.c /tmp/puma_http11_stub.c
+COPY dockerfiles/puma_tls_policy_probe.c /tmp/puma_tls_policy_probe.c
 RUN grep -q '^Groups = \*X25519MLKEM768/' /etc/ssl/openssl.cnf \
  || cat /etc/ssl/openssl-hybrid-groups.cnf >> /etc/ssl/openssl.cnf \
- && chmod 755 /usr/local/bin/prove-tls-hybrid-handshake
+ && gcc -shared -fPIC -O2 -o /usr/local/lib/puma_tls_policy.so /tmp/puma_tls_policy.c -ldl -lssl -lcrypto -pthread \
+ && gcc -shared -fPIC -O2 -o /usr/local/lib/puma_http11_stub.so /tmp/puma_http11_stub.c -lssl -lcrypto \
+ && gcc -O2 -o /usr/local/bin/puma-tls-policy-probe /tmp/puma_tls_policy_probe.c -ldl -lssl -lcrypto \
+ && chmod 755 /usr/local/bin/prove-tls-hybrid-handshake \
+      /usr/local/bin/puma-tls-policy-probe \
+      /usr/local/lib/puma_tls_policy.so \
+      /usr/local/lib/puma_http11_stub.so \
+ && rm -f /tmp/puma_tls_policy.c /tmp/puma_http11_stub.c /tmp/puma_tls_policy_probe.c
 
 RUN curl -fsSLO --compressed "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-x64.tar.xz" \
   && tar -xJf "node-v$NODE_VERSION-linux-x64.tar.xz" -C /usr/local --strip-components=1 --no-same-owner \
@@ -162,13 +172,16 @@ RUN openssl req -x509 -sha256 -nodes -newkey rsa:2048 -days 1825 \
     -out $RAILS_ROOT/keys/localhost.crt \
     -subj "/C=US/ST=Fake/L=Fakerton/O=Dis/CN=localhost"
 
-# Negotiates X25519MLKEM768 and still completes a TLS 1.2 ECDHE handshake.
+# System OpenSSL still completes TLS 1.2 ECDHE. The Puma probe requires
+# TLS 1.3 and X25519MLKEM768, and rejects TLS 1.2 DHE and classical X25519.
+ENV LD_PRELOAD=/usr/local/lib/puma_tls_policy.so
 RUN /usr/local/bin/prove-tls-hybrid-handshake s_server \
       /app/keys/localhost.crt /app/keys/localhost.key 'OpenSSL 3.5.9'
 
 # Expose the port the app runs on
 EXPOSE 3000
 
-# Start the application
+# Start the application. Puma's groups and TLS 1.3 floor come from
+# puma_tls_policy.so plus the puma_server section of openssl.cnf.
 # CMD ["bundle", "exec", "rails", "server", "-b", "0.0.0.0"]
 CMD ["bundle", "exec", "puma", "-b", "ssl://0.0.0.0:3000?key=/app/keys/localhost.key&cert=/app/keys/localhost.crt"]

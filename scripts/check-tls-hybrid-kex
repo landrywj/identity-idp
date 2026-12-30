@@ -4,7 +4,12 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-group='*X25519MLKEM768/*X25519:secp256r1/X448:secp384r1:secp521r1/ffdhe2048:ffdhe3072'
+# Nginx and Puma offer only this group. It is first because it is the
+# whole list. No leading '?' so a build without ML-KEM fails closed.
+server_group='*X25519MLKEM768'
+# Clients, including libpq, keep the hybrid first and still list the
+# classical groups. sslmode=prefer would otherwise retry in the clear.
+client_group='*X25519MLKEM768/*X25519:secp256r1/X448:secp384r1:secp521r1/ffdhe2048:ffdhe3072'
 
 fail() {
   echo "tls hybrid kex check: $*" >&2
@@ -22,12 +27,20 @@ nginx_df="$root/dockerfiles/nginx.Dockerfile"
 deploy="$root/dockerfiles/idp_deploy.Dockerfile"
 review="$root/dockerfiles/idp_review_app.Dockerfile"
 groups="$root/dockerfiles/openssl-hybrid-groups.cnf"
+policy="$root/dockerfiles/puma_tls_policy.c"
+app_yaml="$root/dockerfiles/application.yaml"
 
-require_fixed "$nginx_conf" "ssl_protocols TLSv1.2 TLSv1.3;"
-require_fixed "$nginx_conf" "ssl_ciphers 'EECDH+AESGCM:EDH+AESGCM:AES256+EECDH:AES256+EDH';"
-require_fixed "$nginx_conf" "ssl_ecdh_curve ${group};"
+require_fixed "$nginx_conf" "ssl_protocols TLSv1.3;"
+require_fixed "$nginx_conf" "ssl_ecdh_curve ${server_group};"
 require_fixed "$nginx_conf" "ssl_certificate      /keys/localhost.crt;"
 require_fixed "$nginx_conf" "ssl_certificate_key  /keys/localhost.key;"
+
+if grep -F -q 'TLSv1.2' "$nginx_conf"; then
+  fail "nginx still allows TLS 1.2"
+fi
+if grep -F -q 'EECDH+AESGCM:EDH+AESGCM' "$nginx_conf"; then
+  fail "nginx still has the DHE/ECDHE cipher string"
+fi
 
 require_fixed "$nginx_df" "nginx=1.30.8-r2"
 require_fixed "$nginx_df" "nginx-mod-http-headers-more=1.30.8-r2"
@@ -37,7 +50,16 @@ require_fixed "$nginx_df" "libcrypto3=3.5.10-r0"
 require_fixed "$nginx_df" "newkey rsa:2048"
 require_fixed "$nginx_df" "prove-tls-hybrid-handshake connect 127.0.0.1 8443 'OpenSSL 3.5.10'"
 
-require_fixed "$groups" "Groups = ${group}"
+require_fixed "$groups" "Groups = ${client_group}"
+require_fixed "$groups" "puma_server = puma_server_sect"
+require_fixed "$groups" "MinProtocol = TLSv1.3"
+require_fixed "$groups" "Groups = ${server_group}"
+
+require_fixed "$policy" 'SSL_CTX_config(ctx, "puma_server")'
+require_fixed "$policy" "SSL_CTX_ctrl"
+require_fixed "$policy" "SSL_CTRL_SET_MIN_PROTO_VERSION"
+require_fixed "$policy" "TLS1_3_VERSION"
+require_fixed "$policy" "puma_http11"
 
 for df in "$deploy" "$review"; do
   require_fixed "$df" "3.4.10-slim-trixie"
@@ -45,10 +67,14 @@ for df in "$deploy" "$review"; do
   require_fixed "$df" "libssl-dev=3.5.9-1~deb13u1"
   require_fixed "$df" "openssl=3.5.9-1~deb13u1"
   require_fixed "$df" "openssl-hybrid-groups.cnf"
+  require_fixed "$df" "puma_tls_policy.so"
+  require_fixed "$df" "LD_PRELOAD=/usr/local/lib/puma_tls_policy.so"
   require_fixed "$df" "newkey rsa:2048"
   require_fixed "$df" "ssl://0.0.0.0:3000?key=/app/keys/localhost.key&cert=/app/keys/localhost.crt"
   require_fixed "$df" "prove-tls-hybrid-handshake s_server"
   require_fixed "$df" "OpenSSL 3.5.9"
+  require_fixed "$df" "ENV POSTGRES_SSLMODE prefer"
+  require_fixed "$df" "ENV REDIS_URL redis://redis:6379"
 done
 
 deploy_bases=$(grep -c '3.4.10-slim-trixie' "$deploy")
@@ -57,8 +83,10 @@ deploy_bases=$(grep -c '3.4.10-slim-trixie' "$deploy")
 deploy_groups=$(grep -c 'COPY dockerfiles/openssl-hybrid-groups.cnf' "$deploy")
 [ "$deploy_groups" -eq 2 ] || fail "deploy image should install the hybrid group config in both stages (found ${deploy_groups})"
 
-if grep -E -q 'ssl_protocols[[:space:]]+TLSv1\.3;$' "$nginx_conf"; then
-  fail "TLS 1.2 was dropped from nginx"
+require_fixed "$app_yaml" 'value: "prefer"'
+require_fixed "$app_yaml" 'value: "redis://{{ENVIRONMENT}}-redis.review-apps:6379"'
+if grep -F -q 'rediss://' "$deploy" "$review" "$app_yaml"; then
+  fail "Redis URL was switched to rediss://"
 fi
 
 echo "tls hybrid kex config ok"

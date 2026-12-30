@@ -1,17 +1,29 @@
 # Appended to the image OpenSSL config.
-# Puma 7.2 MiniSSL has no TLS group parameter. SSL_CTX_new applies this
-# system_default section, which is how the ssl:// bind selects a group.
-# The first group is the TLS 1.3 hybrid (X25519 + ML-KEM-768). The rest are
-# the OpenSSL 3.5 classical groups, so TLS 1.2 ECDHE and classical TLS 1.3
-# still connect. The leading asterisk sends a key share. There is no
-# question mark on the hybrid, so an OpenSSL build without ML-KEM fails
-# closed instead of skipping the group.
+#
+# system_default is applied to every SSL_CTX in the process, including
+# libpq. Postgres sslmode=prefer retries in the clear when the TLS
+# handshake fails, and the RDS and Redis servers configured in this repo
+# do not offer ML-KEM. Keep classical groups here so that client does not
+# drop transport encryption. X25519MLKEM768 stays first.
+#
+# puma_server is not selected automatically. dockerfiles/puma_tls_policy.c
+# applies it only to SSL contexts created by Puma's puma_http11 extension,
+# then refuses to lower the minimum protocol below TLS 1.3. Puma 7.2 sets
+# the minimum back to TLS 1.0 after SSL_CTX_new, and a hybrid-only group
+# list still allows TLS 1.2 finite-field DHE. The minimum has to be
+# enforced on that context. No leading '?' on the hybrid: an OpenSSL
+# build without ML-KEM fails closed.
 
 [openssl_init]
 ssl_conf = ssl_sect
 
 [ssl_sect]
 system_default = system_default_sect
+puma_server = puma_server_sect
 
 [system_default_sect]
 Groups = *X25519MLKEM768/*X25519:secp256r1/X448:secp384r1:secp521r1/ffdhe2048:ffdhe3072
+
+[puma_server_sect]
+MinProtocol = TLSv1.3
+Groups = *X25519MLKEM768
