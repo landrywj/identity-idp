@@ -1,0 +1,133 @@
+#!/bin/sh
+# Prove this OpenSSH negotiates mlkem768x25519-sha256 and still accepts
+# classical curve25519-sha256 when that is the only algorithm the server
+# offers. Keys are created in a temp directory and removed on exit.
+set -eu
+
+hybrid=mlkem768x25519-sha256
+classical=curve25519-sha256
+kex_opt="KexAlgorithms=^${hybrid}"
+
+tmp=$(mktemp -d)
+client_log=$tmp/client.log
+server_log=$tmp/server.log
+sshd_pid_file=$tmp/sshd.pid
+
+fail() {
+  echo "ssh hybrid kex check failed: $1" >&2
+  if [ -f "$client_log" ]; then
+    cat "$client_log" >&2
+  fi
+  if [ -f "$server_log" ]; then
+    cat "$server_log" >&2
+  fi
+  exit 1
+}
+
+stop_sshd() {
+  if [ -f "$sshd_pid_file" ]; then
+    pid=$(cat "$sshd_pid_file" 2>/dev/null || true)
+    if [ -n "$pid" ]; then
+      kill "$pid" >/dev/null 2>&1 || true
+      i=0
+      while [ "$i" -lt 50 ]; do
+        if ! kill -0 "$pid" >/dev/null 2>&1; then
+          break
+        fi
+        i=$((i + 1))
+        sleep 0.1
+      done
+    fi
+    rm -f "$sshd_pid_file"
+  fi
+}
+
+cleanup() {
+  stop_sshd
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+sshd_bin=$(command -v sshd || true)
+if [ -z "$sshd_bin" ] && [ -x /usr/sbin/sshd ]; then
+  sshd_bin=/usr/sbin/sshd
+fi
+[ -n "$sshd_bin" ] || fail "sshd is not installed"
+command -v ssh >/dev/null 2>&1 || fail "ssh is not installed"
+command -v ssh-keygen >/dev/null 2>&1 || fail "ssh-keygen is not installed"
+
+ssh -Q kex | grep -qx "$hybrid" \
+  || fail "this OpenSSH does not implement ${hybrid}"
+
+if ! ssh -n -G -o "$kex_opt" -o BatchMode=yes unused.invalid \
+  >"$tmp/sshg.out" 2>"$tmp/sshg.err"; then
+  cat "$tmp/sshg.err" >&2
+  fail "OpenSSH rejected ${kex_opt}"
+fi
+kex_line=$(sed -n 's/^kexalgorithms //p' "$tmp/sshg.out" | head -n 1)
+[ -n "$kex_line" ] || fail "ssh -G did not report kexalgorithms"
+first=$(printf '%s' "$kex_line" | cut -d, -f1)
+[ "$first" = "$hybrid" ] || fail "expected ${hybrid} first, got ${kex_line}"
+printf '%s' ",${kex_line}," | grep -q ",${classical}," \
+  || fail "classical ${classical} is not offered (${kex_line})"
+printf '%s' ",${kex_line}," | grep -q ',ecdh-sha2-nistp256,' \
+  || fail "classical ECDH P-256 is not offered (${kex_line})"
+printf '%s' ",${kex_line}," | grep -q ',diffie-hellman-group14-sha256,' \
+  || fail "classical finite-field DH is not offered (${kex_line})"
+
+mkdir -p /run/sshd
+ssh-keygen -q -t ed25519 -f "$tmp/host_key" -N ''
+ssh-keygen -q -t ed25519 -f "$tmp/user_key" -N ''
+chmod 700 "$tmp"
+chmod 600 "$tmp/host_key" "$tmp/user_key"
+
+negotiate() {
+  server_kex=$1
+  expect=$2
+  stop_sshd
+  : >"$server_log"
+  : >"$client_log"
+  cat >"$tmp/sshd_config" <<EOF
+Port 2229
+ListenAddress 127.0.0.1
+HostKey ${tmp}/host_key
+PidFile ${sshd_pid_file}
+AuthorizedKeysFile ${tmp}/user_key.pub
+StrictModes no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+UseDNS no
+PermitRootLogin prohibit-password
+X11Forwarding no
+PrintMotd no
+KexAlgorithms ${server_kex}
+EOF
+  "$sshd_bin" -f "$tmp/sshd_config" -E "$server_log" \
+    || fail "sshd failed to start (${server_kex})"
+  ssh -n -vv \
+    -i "$tmp/user_key" \
+    -o IdentitiesOnly=yes \
+    -o StrictHostKeyChecking=no \
+    -o UserKnownHostsFile=/dev/null \
+    -o GlobalKnownHostsFile=/dev/null \
+    -o BatchMode=yes \
+    -o PreferredAuthentications=publickey \
+    -o "$kex_opt" \
+    -p 2229 \
+    root@127.0.0.1 true >"$client_log" 2>&1 \
+    || fail "connection failed, expected ${expect}"
+  matched=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=$(printf '%s' "$line" | tr -d '\r')
+    case "$line" in
+      *"kex: algorithm: ${expect}") matched=1 ;;
+    esac
+  done <"$client_log"
+  [ "$matched" -eq 1 ] || fail "negotiated algorithm was not ${expect}"
+}
+
+negotiate "${hybrid},${classical}" "$hybrid"
+negotiate "$classical" "$classical"
+
+echo "ssh hybrid kex ok (${hybrid} preferred, ${classical} still negotiates)"
