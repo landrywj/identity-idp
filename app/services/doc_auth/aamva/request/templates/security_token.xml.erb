@@ -17,14 +17,14 @@
           <ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#">
             <ec:InclusiveNamespaces xmlns:ec="http://www.w3.org/2001/10/xml-exc-c14n#" PrefixList="soap"/>
           </ds:CanonicalizationMethod>
-          <ds:SignatureMethod Algorithm="http://www.w3.org/2000/09/xmldsig#rsa-sha1"/>
+          <ds:SignatureMethod Algorithm="<%= signature_method_algorithm %>"/>
           <ds:Reference URI="#TS-<%= message_timestamp_uuid %>">
             <ds:Transforms>
               <ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#">
                 <ec:InclusiveNamespaces xmlns:ec="http://www.w3.org/2001/10/xml-exc-c14n#" PrefixList="wsse soap"/>
               </ds:Transform>
             </ds:Transforms>
-            <ds:DigestMethod Algorithm="http://www.w3.org/2000/09/xmldsig#sha1"/>
+            <ds:DigestMethod Algorithm="<%= digest_method_algorithm %>"/>
             <ds:DigestValue></ds:DigestValue>
           </ds:Reference>
           <ds:Reference URI="#_<%= message_to_uuid %>">
@@ -33,7 +33,7 @@
                 <ec:InclusiveNamespaces xmlns:ec="http://www.w3.org/2001/10/xml-exc-c14n#" PrefixList="soap"/>
               </ds:Transform>
             </ds:Transforms>
-            <ds:DigestMethod Algorithm="http://www.w3.org/2000/09/xmldsig#sha1"/>
+            <ds:DigestMethod Algorithm="<%= digest_method_algorithm %>"/>
             <ds:DigestValue></ds:DigestValue>
           </ds:Reference>
         </ds:SignedInfo>
