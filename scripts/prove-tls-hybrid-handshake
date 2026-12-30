@@ -1,0 +1,94 @@
+#!/bin/sh
+# Prove an OpenSSL 3.5+ TLS stack negotiates X25519MLKEM768 and still
+# accepts a TLS 1.2 ECDHE handshake. Does not generate or store a key.
+#
+#   prove-tls-hybrid-handshake s_server CERT KEY VERSION
+#   prove-tls-hybrid-handshake connect HOST PORT VERSION
+#
+# s_server checks the system OpenSSL config (or $OPENSSL_CONF) names the
+# hybrid group, then handshakes with that config. connect handshakes with
+# a server that is already listening, such as nginx during an image build.
+set -eu
+
+mode="${1:?mode s_server or connect}"
+cnf="${OPENSSL_CONF:-/etc/ssl/openssl.cnf}"
+client_log=/tmp/hybrid-kex-client.log
+tls12_log=/tmp/hybrid-kex-tls12.log
+server_log=/tmp/hybrid-kex-server.log
+server_pid=
+
+cleanup() {
+  if [ -n "$server_pid" ]; then
+    kill "$server_pid" >/dev/null 2>&1 || true
+  fi
+  rm -f "$client_log" "$tls12_log" "$server_log"
+}
+trap cleanup EXIT
+
+fail() {
+  echo "hybrid TLS handshake check failed: $1" >&2
+  cat "$client_log" >&2 2>/dev/null || true
+  cat "$tls12_log" >&2 2>/dev/null || true
+  cat "$server_log" >&2 2>/dev/null || true
+  exit 1
+}
+
+require_openssl() {
+  version_needle=$1
+  openssl version | grep -F "$version_needle" >/dev/null \
+    || fail "openssl version does not contain $version_needle ($(openssl version))"
+  openssl list -tls-groups | grep -q X25519MLKEM768 \
+    || fail "OpenSSL does not implement X25519MLKEM768"
+}
+
+wait_for_hybrid() {
+  host=$1
+  port=$2
+  i=0
+  while [ "$i" -lt 25 ]; do
+    echo | openssl s_client -connect "${host}:${port}" -tls1_3 \
+      -groups X25519MLKEM768 -brief >"$client_log" 2>&1 || true
+    if grep -q 'Negotiated TLS1.3 group: X25519MLKEM768' "$client_log"; then
+      return 0
+    fi
+    i=$((i + 1))
+    sleep 0.2
+  done
+  fail "server did not negotiate X25519MLKEM768"
+}
+
+require_tls12() {
+  host=$1
+  port=$2
+  echo | openssl s_client -connect "${host}:${port}" -tls1_2 \
+    -cipher ECDHE-RSA-AES128-GCM-SHA256 -brief >"$tls12_log" 2>&1 || true
+  grep -q 'Protocol version: TLSv1.2' "$tls12_log" \
+    || fail "TLS 1.2 handshake did not complete"
+  grep -q 'Ciphersuite: ECDHE-RSA-AES128-GCM-SHA256' "$tls12_log" \
+    || fail "TLS 1.2 did not use ECDHE-RSA-AES128-GCM-SHA256"
+}
+
+case "$mode" in
+  s_server)
+    cert="${2:?cert}"
+    key="${3:?key}"
+    require_openssl "${4:?openssl version}"
+    grep -q '^Groups = \*X25519MLKEM768/' "$cnf" \
+      || fail "$cnf does not set the X25519MLKEM768 group"
+    openssl s_server -accept 127.0.0.1:18443 -cert "$cert" -key "$key" -quiet \
+      >"$server_log" 2>&1 &
+    server_pid=$!
+    wait_for_hybrid 127.0.0.1 18443
+    require_tls12 127.0.0.1 18443
+    ;;
+  connect)
+    host="${2:?host}"
+    port="${3:?port}"
+    require_openssl "${4:?openssl version}"
+    wait_for_hybrid "$host" "$port"
+    require_tls12 "$host" "$port"
+    ;;
+  *)
+    fail "unknown mode $mode"
+    ;;
+esac

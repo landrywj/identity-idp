@@ -6,7 +6,7 @@
 # avoid having build-essential and the large-files token be in the
 # main image.
 #########################################################################
-FROM public.ecr.aws/docker/library/ruby:3.4.10-slim as builder
+FROM public.ecr.aws/docker/library/ruby:3.4.10-slim-trixie as builder
 
 # Set environment variables
 ENV RAILS_ROOT /app
@@ -28,7 +28,9 @@ RUN apt-get update -qq && \
     curl \
     gnupg \
     zlib1g-dev \
-    libssl-dev \
+    'libssl3t64=3.5.9-1~deb13u1' \
+    'libssl-dev=3.5.9-1~deb13u1' \
+    'openssl=3.5.9-1~deb13u1' \
     libreadline-dev \
     libyaml-dev \
     libsqlite3-dev \
@@ -41,6 +43,12 @@ RUN apt-get update -qq && \
     xz-utils \
     unzip && \
     rm -rf /var/lib/apt/lists/*
+
+# Puma's MiniSSL has no TLS group parameter. SSL_CTX_new applies the
+# system_default Groups line from this file. The RSA leaf below is unchanged.
+COPY dockerfiles/openssl-hybrid-groups.cnf /etc/ssl/openssl-hybrid-groups.cnf
+RUN grep -q '^Groups = \*X25519MLKEM768/' /etc/ssl/openssl.cnf \
+ || cat /etc/ssl/openssl-hybrid-groups.cnf >> /etc/ssl/openssl.cnf
 
 # get the large files
 WORKDIR /
@@ -134,7 +142,7 @@ RUN openssl req -x509 -sha256 -nodes -newkey rsa:2048 -days 1825 \
 #########################################################################
 # This is the main image.
 #########################################################################
-FROM public.ecr.aws/docker/library/ruby:3.4.10-slim as main
+FROM public.ecr.aws/docker/library/ruby:3.4.10-slim-trixie as main
 
 # Set environment variables
 ENV RAILS_ROOT /app
@@ -171,7 +179,9 @@ RUN apt-get update -qq && \
     git-core \
     curl \
     zlib1g-dev \
-    libssl-dev \
+    'libssl3t64=3.5.9-1~deb13u1' \
+    'libssl-dev=3.5.9-1~deb13u1' \
+    'openssl=3.5.9-1~deb13u1' \
     libreadline-dev \
     libyaml-dev \
     libxml2-dev \
@@ -181,6 +191,14 @@ RUN apt-get update -qq && \
     libpq-dev \
     unzip && \
     rm -rf /var/lib/apt/lists/*
+
+# Same hybrid group policy as the builder stage. The runtime OpenSSL config
+# is what the Puma ssl:// bind inherits.
+COPY dockerfiles/openssl-hybrid-groups.cnf /etc/ssl/openssl-hybrid-groups.cnf
+COPY scripts/prove-tls-hybrid-handshake /usr/local/bin/prove-tls-hybrid-handshake
+RUN grep -q '^Groups = \*X25519MLKEM768/' /etc/ssl/openssl.cnf \
+ || cat /etc/ssl/openssl-hybrid-groups.cnf >> /etc/ssl/openssl.cnf \
+ && chmod 755 /usr/local/bin/prove-tls-hybrid-handshake
 
 # get RDS combined CA bundle
 COPY --from=builder /usr/local/share/aws/rds-combined-ca-bundle.pem /usr/local/share/aws/rds-combined-ca-bundle.pem
@@ -219,6 +237,10 @@ COPY --from=builder $RAILS_ROOT $RAILS_ROOT
 COPY --from=builder $RAILS_ROOT/keys/localhost.key $RAILS_ROOT/keys/
 COPY --from=builder $RAILS_ROOT/keys/localhost.crt $RAILS_ROOT/keys/
 
+# Negotiates X25519MLKEM768 and still completes a TLS 1.2 ECDHE handshake.
+RUN /usr/local/bin/prove-tls-hybrid-handshake s_server \
+      /app/keys/localhost.crt /app/keys/localhost.key 'OpenSSL 3.5.9'
+
 # make everything the proper perms after everything is initialized
 RUN chown -R app:app $RAILS_ROOT/tmp && \
     chown -R app:app $RAILS_ROOT/log && \
@@ -234,6 +256,6 @@ EXPOSE 3000
 # Set user
 USER app
 
-# Start the application
+# Start the application. TLS groups come from /etc/ssl/openssl.cnf.
 CMD ["bundle", "exec", "puma", "-b", "ssl://0.0.0.0:3000?key=/app/keys/localhost.key&cert=/app/keys/localhost.crt"]
 

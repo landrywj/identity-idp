@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Config check for the TLS 1.3 hybrid group. Image builds run
+# scripts/prove-tls-hybrid-handshake, which needs the pinned OpenSSL.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+group='*X25519MLKEM768/*X25519:secp256r1/X448:secp384r1:secp521r1/ffdhe2048:ffdhe3072'
+
+fail() {
+  echo "tls hybrid kex check: $*" >&2
+  exit 1
+}
+
+require_fixed() {
+  local file="$1"
+  local text="$2"
+  grep -F -q -- "$text" "$file" || fail "$file is missing: $text"
+}
+
+nginx_conf="$root/dockerfiles/nginx-prod.conf"
+nginx_df="$root/dockerfiles/nginx.Dockerfile"
+deploy="$root/dockerfiles/idp_deploy.Dockerfile"
+review="$root/dockerfiles/idp_review_app.Dockerfile"
+groups="$root/dockerfiles/openssl-hybrid-groups.cnf"
+
+require_fixed "$nginx_conf" "ssl_protocols TLSv1.2 TLSv1.3;"
+require_fixed "$nginx_conf" "ssl_ciphers 'EECDH+AESGCM:EDH+AESGCM:AES256+EECDH:AES256+EDH';"
+require_fixed "$nginx_conf" "ssl_ecdh_curve ${group};"
+require_fixed "$nginx_conf" "ssl_certificate      /keys/localhost.crt;"
+require_fixed "$nginx_conf" "ssl_certificate_key  /keys/localhost.key;"
+
+require_fixed "$nginx_df" "nginx=1.30.8-r2"
+require_fixed "$nginx_df" "nginx-mod-http-headers-more=1.30.8-r2"
+require_fixed "$nginx_df" "openssl=3.5.10-r0"
+require_fixed "$nginx_df" "libssl3=3.5.10-r0"
+require_fixed "$nginx_df" "libcrypto3=3.5.10-r0"
+require_fixed "$nginx_df" "newkey rsa:2048"
+require_fixed "$nginx_df" "prove-tls-hybrid-handshake connect 127.0.0.1 8443 'OpenSSL 3.5.10'"
+
+require_fixed "$groups" "Groups = ${group}"
+
+for df in "$deploy" "$review"; do
+  require_fixed "$df" "3.4.10-slim-trixie"
+  require_fixed "$df" "libssl3t64=3.5.9-1~deb13u1"
+  require_fixed "$df" "libssl-dev=3.5.9-1~deb13u1"
+  require_fixed "$df" "openssl=3.5.9-1~deb13u1"
+  require_fixed "$df" "openssl-hybrid-groups.cnf"
+  require_fixed "$df" "newkey rsa:2048"
+  require_fixed "$df" "ssl://0.0.0.0:3000?key=/app/keys/localhost.key&cert=/app/keys/localhost.crt"
+  require_fixed "$df" "prove-tls-hybrid-handshake s_server"
+  require_fixed "$df" "OpenSSL 3.5.9"
+done
+
+deploy_bases=$(grep -c '3.4.10-slim-trixie' "$deploy")
+[ "$deploy_bases" -eq 2 ] || fail "deploy image should pin slim-trixie in both stages (found ${deploy_bases})"
+
+deploy_groups=$(grep -c 'COPY dockerfiles/openssl-hybrid-groups.cnf' "$deploy")
+[ "$deploy_groups" -eq 2 ] || fail "deploy image should install the hybrid group config in both stages (found ${deploy_groups})"
+
+if grep -E -q 'ssl_protocols[[:space:]]+TLSv1\.3;$' "$nginx_conf"; then
+  fail "TLS 1.2 was dropped from nginx"
+fi
+
+echo "tls hybrid kex config ok"

@@ -1,4 +1,4 @@
-FROM ruby:3.4.10-slim
+FROM ruby:3.4.10-slim-trixie
 
 # Set environment variables
 ENV RAILS_ROOT /app
@@ -36,7 +36,9 @@ RUN apt-get update && \
     curl \
     zlib1g-dev \
     build-essential \
-    libssl-dev \
+    'libssl3t64=3.5.9-1~deb13u1' \
+    'libssl-dev=3.5.9-1~deb13u1' \
+    'openssl=3.5.9-1~deb13u1' \
     libreadline-dev \
     libyaml-dev \
     libsqlite3-dev \
@@ -48,6 +50,14 @@ RUN apt-get update && \
     libpq-dev \
     unzip && \
     rm -rf /var/lib/apt/lists/*
+
+# Puma's MiniSSL has no TLS group parameter. SSL_CTX_new applies the
+# system_default Groups line from this file. The RSA leaf below is unchanged.
+COPY dockerfiles/openssl-hybrid-groups.cnf /etc/ssl/openssl-hybrid-groups.cnf
+COPY scripts/prove-tls-hybrid-handshake /usr/local/bin/prove-tls-hybrid-handshake
+RUN grep -q '^Groups = \*X25519MLKEM768/' /etc/ssl/openssl.cnf \
+ || cat /etc/ssl/openssl-hybrid-groups.cnf >> /etc/ssl/openssl.cnf \
+ && chmod 755 /usr/local/bin/prove-tls-hybrid-handshake
 
 RUN curl -fsSLO --compressed "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-x64.tar.xz" \
   && tar -xJf "node-v$NODE_VERSION-linux-x64.tar.xz" -C /usr/local --strip-components=1 --no-same-owner \
@@ -151,6 +161,10 @@ RUN openssl req -x509 -sha256 -nodes -newkey rsa:2048 -days 1825 \
     -keyout $RAILS_ROOT/keys/localhost.key \
     -out $RAILS_ROOT/keys/localhost.crt \
     -subj "/C=US/ST=Fake/L=Fakerton/O=Dis/CN=localhost"
+
+# Negotiates X25519MLKEM768 and still completes a TLS 1.2 ECDHE handshake.
+RUN /usr/local/bin/prove-tls-hybrid-handshake s_server \
+      /app/keys/localhost.crt /app/keys/localhost.key 'OpenSSL 3.5.9'
 
 # Expose the port the app runs on
 EXPOSE 3000
