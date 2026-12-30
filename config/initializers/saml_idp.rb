@@ -6,9 +6,10 @@ SamlIdp.configure do |config|
   protocol = Rails.env.development? ? 'http://' : 'https://'
   api_base = protocol + IdentityConfig.store.domain_name + '/api'
 
+  # SHA-256 is rsa-sha256 in saml_idp (IdpSignatures::SAML_SIGNATURE_METHOD).
+  # The gem cannot sign ML-DSA or ECDSA, so the stopgap is RSA-3072 on the
+  # newest endpoint. Older endpoint certs stay in metadata during rotation.
   config.algorithm = OpenSSL::Digest::SHA256
-  # config.signature_alg = 'rsa-sha256'
-  # config.digest_alg = 'sha256'
 
   # Disabled because authnrequest signing doesn't prevent any
   # attack that can be thought of.

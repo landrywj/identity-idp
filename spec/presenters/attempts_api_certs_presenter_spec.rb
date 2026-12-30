@@ -1,7 +1,7 @@
 require 'rails_helper'
 
 RSpec.describe AttemptsApiCertsPresenter do
-  let(:signing_key) { OpenSSL::PKey::EC.generate('prime256v1') }
+  let(:signing_key) { OpenSSL::PKey::EC.generate('secp384r1') }
   subject(:presenter) { described_class.new }
 
   describe '#certs' do
@@ -20,8 +20,22 @@ RSpec.describe AttemptsApiCertsPresenter do
           json = presenter.certs
 
           expect(json[:keys].size).to eq(1)
-          expect(json[:keys].first[:alg]).to eq 'ES256'
+          expect(json[:keys].first[:alg]).to eq 'ES384'
           expect(json[:keys].first[:use]).to eq 'sig'
+          expect(json[:keys].first[:crv]).to eq 'P-384'
+          expect(json[:keys].first).not_to have_key(:d)
+        end
+
+        it 'publishes the previous P-256 key beside the P-384 key' do
+          legacy_key = OpenSSL::PKey::EC.generate('prime256v1')
+          allow(IdentityConfig.store).to receive(:attempts_api_legacy_signing_key).and_return(
+            legacy_key.to_pem,
+          )
+
+          json = presenter.certs
+
+          expect(json[:keys].map { |key| key[:alg] }).to eq %w[ES384 ES256]
+          expect(json[:keys].map { |key| key[:crv] }).to eq %w[P-384 P-256]
         end
       end
 

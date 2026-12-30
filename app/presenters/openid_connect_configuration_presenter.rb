@@ -34,8 +34,9 @@ class OpenidConnectConfigurationPresenter
 
   def crypto_configuration
     {
-      id_token_signing_alg_values_supported: %w[RS256],
+      id_token_signing_alg_values_supported: IdpSignatures::OIDC_VERIFICATION_ALGORITHMS.dup,
       token_endpoint_auth_methods_supported: %w[private_key_jwt],
+      # Partner private_key_jwt is unchanged. This rotation is IdP signatures.
       token_endpoint_auth_signing_alg_values_supported: %w[RS256],
       userinfo_encryption_alg_values_supported: [OpenidConnect::JweEncryptor::ALG],
       userinfo_encryption_enc_values_supported: [OpenidConnect::JweEncryptor::ENC],
