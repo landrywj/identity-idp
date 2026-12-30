@@ -61,7 +61,7 @@ RUN chmod 755 /usr/local/bin/prove-ssh-hybrid-kex \
  && ssh -Q kex | grep -qx 'mlkem768x25519-sha256'
 
 # Client OpenSSL policy, including libpq. Puma's listener policy is the
-# shared library compiled below. The RSA leaf below is unchanged.
+# shared library compiled below. The listener leaf is ML-DSA-65.
 COPY dockerfiles/openssl-hybrid-groups.cnf /etc/ssl/openssl-hybrid-groups.cnf
 RUN grep -q '^Groups = \*X25519MLKEM768/' /etc/ssl/openssl.cnf \
  || cat /etc/ssl/openssl-hybrid-groups.cnf >> /etc/ssl/openssl.cnf
@@ -139,6 +139,12 @@ RUN bundle exec rake assets:precompile && rm -r node_modules/ && rm -r .npm-cach
 
 # get service_providers.yml and related files
 # Prefer mlkem768x25519-sha256. The leading caret keeps classical KEX.
+# SERVICE_PROVIDERS_KEY is an injected build secret, not a key in this
+# repo. Debian trixie OpenSSH 10.0 has no ML-DSA key type. Later OpenSSH
+# builds only add the composite ssh-mldsa44-ed25519, which includes
+# Ed25519 and is not the type to supply. The private key must be ECDSA
+# P-384 (ssh-keygen -t ecdsa -b 384), algorithm ecdsa-sha2-nistp384.
+# Register that public key with the config repo. Do not commit a key.
 ARG SERVICE_PROVIDERS_KEY
 RUN echo "$SERVICE_PROVIDERS_KEY" > private_key_file ; chmod 600 private_key_file
 RUN GIT_SSH_COMMAND='ssh -i private_key_file -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o KexAlgorithms=^mlkem768x25519-sha256' git clone --depth 1 git@github.com:18F/identity-idp-config.git
@@ -158,8 +164,10 @@ RUN mkdir -p /usr/local/share/aws \
   && curl https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem > /usr/local/share/aws/rds-combined-ca-bundle.pem  \
   && chmod 644 /usr/local/share/aws/rds-combined-ca-bundle.pem
 
-# Generate and place SSL certificates for puma
-RUN openssl req -x509 -sha256 -nodes -newkey rsa:2048 -days 1825 \
+# Self-signed ML-DSA-65 leaf. Puma loads it with
+# SSL_CTX_use_certificate_file on OpenSSL 3.5, which presents it on
+# TLS 1.3. ML-DSA is not a TLS 1.2 signature algorithm.
+RUN openssl req -x509 -nodes -newkey ML-DSA-65 -days 1825 \
     -keyout $RAILS_ROOT/keys/localhost.key \
     -out $RAILS_ROOT/keys/localhost.crt \
     -subj "/C=US/ST=Fake/L=Fakerton/O=Dis/CN=localhost" && \

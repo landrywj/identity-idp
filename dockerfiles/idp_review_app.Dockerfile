@@ -52,7 +52,7 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 # system_default stays broad enough for libpq. Puma's listener uses
-# puma_tls_policy.so. The RSA leaf below is unchanged.
+# puma_tls_policy.so. The listener leaf is ML-DSA-65.
 COPY dockerfiles/openssl-hybrid-groups.cnf /etc/ssl/openssl-hybrid-groups.cnf
 COPY scripts/prove-tls-hybrid-handshake /usr/local/bin/prove-tls-hybrid-handshake
 COPY dockerfiles/puma_tls_policy.c /tmp/puma_tls_policy.c
@@ -166,8 +166,10 @@ ARG ARG_CI_COMMIT_SHA="sha_placeholder"
 RUN mkdir -p $RAILS_ROOT/public/api/
 RUN echo "{\"branch\":\"$ARG_CI_COMMIT_BRANCH\",\"git_sha\":\"$ARG_CI_COMMIT_SHA\"}" > $RAILS_ROOT/public/api/deploy.json
 
-# Generate and place SSL certificates for puma
-RUN openssl req -x509 -sha256 -nodes -newkey rsa:2048 -days 1825 \
+# Self-signed ML-DSA-65 leaf. Puma loads it with
+# SSL_CTX_use_certificate_file on OpenSSL 3.5, which presents it on
+# TLS 1.3. ML-DSA is not a TLS 1.2 signature algorithm.
+RUN openssl req -x509 -nodes -newkey ML-DSA-65 -days 1825 \
     -keyout $RAILS_ROOT/keys/localhost.key \
     -out $RAILS_ROOT/keys/localhost.crt \
     -subj "/C=US/ST=Fake/L=Fakerton/O=Dis/CN=localhost"

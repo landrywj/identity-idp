@@ -28,9 +28,11 @@ RUN mkdir -p /var/lib/nginx/tmp/client_body \
     chown -R 100:1000 /var/lib/nginx && \
     chmod -R 755 /var/lib/nginx
 
-# Generate and place SSL certificates for nginx (used only by ALB)
+# Self-signed ML-DSA-65 leaf for the ALB listener. nginx 1.30.8 is built
+# with OpenSSL 3.5, which presents this certificate on TLS 1.3. ML-DSA is
+# not a TLS 1.2 signature algorithm.
 RUN mkdir /keys
-RUN openssl req -x509 -sha256 -nodes -newkey rsa:2048 -days 1825 \
+RUN openssl req -x509 -nodes -newkey ML-DSA-65 -days 1825 \
     -keyout /keys/localhost.key \
     -out /keys/localhost.crt \
     -subj "/C=US/ST=Fake/L=Fakerton/O=Dis/CN=localhost" && \

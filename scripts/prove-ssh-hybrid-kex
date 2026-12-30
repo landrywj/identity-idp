@@ -57,7 +57,14 @@ command -v ssh >/dev/null 2>&1 || fail "ssh is not installed"
 command -v ssh-keygen >/dev/null 2>&1 || fail "ssh-keygen is not installed"
 
 ssh -Q kex | grep -qx "$hybrid" \
-  || fail "this OpenSSH does not implement ${hybrid}"
+    || fail "this OpenSSH does not implement ${hybrid}"
+ssh -Q key | grep -qx 'ecdsa-sha2-nistp384' \
+    || fail "this OpenSSH cannot use ecdsa-sha2-nistp384"
+# A pure ML-DSA key type would replace P-384. The composite
+# ssh-mldsa44-ed25519 includes Ed25519 and is not that type.
+if ssh -Q key | grep -E -q '^ssh-mldsa(44|65|87)$'; then
+  fail "this OpenSSH has a pure ML-DSA key type; use that instead of P-384"
+fi
 
 if ! ssh -n -G -o "$kex_opt" -o BatchMode=yes unused.invalid \
   >"$tmp/sshg.out" 2>"$tmp/sshg.err"; then
@@ -76,8 +83,10 @@ printf '%s' ",${kex_line}," | grep -q ',diffie-hellman-group14-sha256,' \
   || fail "classical finite-field DH is not offered (${kex_line})"
 
 mkdir -p /run/sshd
-ssh-keygen -q -t ed25519 -f "$tmp/host_key" -N ''
-ssh-keygen -q -t ed25519 -f "$tmp/user_key" -N ''
+# Ephemeral host and user keys for this KEX proof. OpenSSH 10.0 has no
+# ML-DSA key type. P-384, not Ed25519. Removed with the temp directory.
+ssh-keygen -q -t ecdsa -b 384 -f "$tmp/host_key" -N ''
+ssh-keygen -q -t ecdsa -b 384 -f "$tmp/user_key" -N ''
 chmod 700 "$tmp"
 chmod 600 "$tmp/host_key" "$tmp/user_key"
 

@@ -43,6 +43,7 @@ ARTIFACT_DESTINATION_FILE ?= ./tmp/idp.tar.gz
 	lint_openapi \
 	lint_tls_hybrid_kex \
 	lint_ssh_hybrid_kex \
+	lint_leaf_and_ssh_keys \
 	normalize_yaml \
 	optimize_assets \
 	optimize_svg \
@@ -116,6 +117,8 @@ endif
 	make lint_tls_hybrid_kex
 	@echo "--- lint ssh hybrid kex ---"
 	make lint_ssh_hybrid_kex
+	@echo "--- lint leaf and ssh keys ---"
+	make lint_leaf_and_ssh_keys
 
 audit: ## Checks packages for vulnerabilities
 	@echo "--- bundler-audit ---"
@@ -196,6 +199,9 @@ lint_tls_hybrid_kex: ## Checks nginx and Puma are configured for X25519MLKEM768
 
 lint_ssh_hybrid_kex: ## Checks the deploy image prefers mlkem768x25519-sha256
 	scripts/check-ssh-hybrid-kex
+
+lint_leaf_and_ssh_keys: ## Checks ML-DSA-65 leaves and the SSH key type
+	scripts/check-leaf-and-ssh-keys
 
 lintfix: ## Try to automatically fix any Ruby, ERB, JavaScript, YAML, or CSS lint errors
 	@echo "--- rubocop fix ---"
