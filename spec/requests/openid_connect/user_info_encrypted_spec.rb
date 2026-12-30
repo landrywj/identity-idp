@@ -71,7 +71,7 @@ RSpec.describe 'OpenID Connect userinfo encrypted responses' do
       userinfo
 
       expect(jwe_header(response.body)).to eq(
-        'alg' => 'RSA-OAEP',
+        'alg' => 'RSA-OAEP-256',
         'enc' => 'A256GCM',
         'zip' => 'DEF',
         'typ' => 'JWT',

@@ -44,6 +44,8 @@ RSpec.describe FraudOps::Tracker do
       redis_wrapper = instance_double(FraudOps::RedisClient)
       allow(FraudOps::RedisClient).to receive(:new).and_return(redis_wrapper)
       allow(redis_wrapper).to receive(:write_event) do |**args|
+        header_json, = JWE::Serialization::Compact.decode(args[:jwe])
+        expect(JSON.parse(header_json)['alg']).to eq('RSA-OAEP-256')
         decrypted_event = JWE.decrypt(args[:jwe], fraud_ops_private_key)
         expect(JSON.parse(decrypted_event)['aud']).to eq('no_provider')
       end

@@ -4,7 +4,9 @@ class DpopProofForm
   include ActiveModel::Model
 
   PROOF_TYPE = 'dpop+jwt'
-  ALLOWED_ALGORITHMS = %w[ES256 RS256].freeze
+  # ES256 and RS256 remain so an existing proof still verifies. ES384 is
+  # ECDSA on NIST P-384. jwt 3.3.2 and 3.4.0 have no ML-DSA verifier.
+  ALLOWED_ALGORITHMS = PartnerCrypto::DPOP_ALGORITHMS
   REQUIRED_CLAIMS = %w[jti htm htu iat].freeze
   JTI_NAMESPACE = 'dpop:jti'
 

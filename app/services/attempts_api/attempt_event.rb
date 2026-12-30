@@ -21,6 +21,7 @@ module AttemptsApi
     end
 
     def to_jwe(public_key:, issuer:)
+      PartnerCrypto.enforce_transport_key!(public_key, label: 'Attempts API encryption key')
       jwk = JWT::JWK.new(public_key)
 
       JWE.encrypt(
@@ -28,14 +29,14 @@ module AttemptsApi
         public_key,
         typ: 'secevent+jwe',
         zip: 'DEF',
-        alg: 'RSA-OAEP',
+        alg: PartnerCrypto::JWE_ALG,
         enc: 'A256GCM',
         kid: jwk.kid,
       )
     end
 
     def self.from_jwe(jwe, private_key)
-      decrypted_event = JWE.decrypt(jwe, private_key)
+      decrypted_event = PartnerCrypto.decrypt(jwe, private_key)
 
       if IdentityConfig.store.attempts_api_signing_enabled
         keys, algorithms = SigningKey.verification_material

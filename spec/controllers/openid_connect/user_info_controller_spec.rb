@@ -182,7 +182,7 @@ RSpec.describe OpenidConnect::UserInfoController do
           action
           expect(response.status).to eq(401)
           expect(response.headers['WWW-Authenticate']).to eq(
-            'DPoP algs="ES256 RS256", error="invalid_token"',
+            'DPoP algs="ES256 RS256 ES384", error="invalid_token"',
           )
           expect(json_response[:error]).to eq(
             'dpop_bearer_presented',
@@ -195,7 +195,7 @@ RSpec.describe OpenidConnect::UserInfoController do
           action
           expect(response.status).to eq(401)
           expect(response.headers['WWW-Authenticate']).to eq(
-            'DPoP algs="ES256 RS256", error="invalid_dpop_proof"',
+            'DPoP algs="ES256 RS256 ES384", error="invalid_dpop_proof"',
           )
           expect(json_response[:error]).to eq('dpop_proof_missing')
         end

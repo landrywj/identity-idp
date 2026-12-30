@@ -76,7 +76,10 @@ class SecurityEventForm
 
   # @return [Array(Hash, Hash)] parses JWT into [payload, headers]
   def parse_jwt
-    JWT.decode(body, nil, false, algorithm: 'RS256', leeway: Float::INFINITY)
+    JWT.decode(
+      body, nil, false,
+      algorithm: PartnerCrypto::SIGNATURE_ALGORITHMS, leeway: Float::INFINITY
+    )
   rescue JWT::DecodeError
     @error_code = ErrorCodes::JWT_PARSE
     [{}, {}]
@@ -111,10 +114,16 @@ class SecurityEventForm
       error_code = nil
       error_message = nil
       error_reason = nil
-      JWT.decode(body, ssl_cert.public_key, true, algorithm: 'RS256', leeway: Float::INFINITY)
+      JWT.decode(
+        body, ssl_cert.public_key, true,
+        algorithm: PartnerCrypto::SIGNATURE_ALGORITHMS, leeway: Float::INFINITY
+      )
     rescue JWT::IncorrectAlgorithm
       error_code = ErrorCodes::JWT_CRYPTO
-      error_message = t('risc.security_event.errors.alg_unsupported', expected_alg: 'RS256')
+      error_message = t(
+        'risc.security_event.errors.alg_unsupported',
+        expected_alg: PartnerCrypto::SIGNATURE_ALGORITHMS.join(' or '),
+      )
       error_reason = :incorrect_algorithm
       nil
     rescue JWT::VerificationError => err

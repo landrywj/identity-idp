@@ -44,6 +44,16 @@ RSpec.describe DpopProofForm do
         end
       end
 
+      context 'with an ES384 proof' do
+        let(:key) { OpenSSL::PKey::EC.generate('secp384r1') }
+        let(:proof) { build_dpop_proof(http_url:, key:, header: { alg: 'ES384' }) }
+
+        it 'returns a successful result with the key thumbprint' do
+          expect(result).to be_success
+          expect(result.extra[:dpop_thumbprint]).to eq(dpop_thumbprint(key))
+        end
+      end
+
       context 'when htu matches the request URL after normalization' do
         let(:proof) do
           build_dpop_proof(
@@ -142,6 +152,17 @@ RSpec.describe DpopProofForm do
         let(:proof) do
           JWT.encode(payload, 'secret', 'HS256', typ: 'dpop+jwt', jwk: dpop_jwk)
         end
+        it 'rejects the algorithm' do
+          expect(result.to_h.dig(:error_details, :proof)).to eq(dpop_proof_algorithm: true)
+          expect(result.first_error_message)
+            .to eq('dpop_proof_algorithm')
+        end
+      end
+
+      context 'when alg is ES512' do
+        let(:key) { OpenSSL::PKey::EC.generate('secp521r1') }
+        let(:proof) { build_dpop_proof(http_url:, key:, header: { alg: 'ES512' }) }
+
         it 'rejects the algorithm' do
           expect(result.to_h.dig(:error_details, :proof)).to eq(dpop_proof_algorithm: true)
           expect(result.first_error_message)

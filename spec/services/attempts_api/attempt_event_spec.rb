@@ -47,7 +47,7 @@ RSpec.describe AttemptsApi::AttemptEvent do
           header_str, *_rest = JWE::Serialization::Compact.decode(jwe)
           headers = JSON.parse(header_str)
 
-          expect(headers['alg']).to eq('RSA-OAEP')
+          expect(headers['alg']).to eq('RSA-OAEP-256')
           expect(headers['kid']).to eq(JWT::JWK.new(attempts_api_public_key).kid)
 
           decrypted_jwe_payload = JWE.decrypt(jwe, attempts_api_private_key)
@@ -111,13 +111,22 @@ RSpec.describe AttemptsApi::AttemptEvent do
     end
 
     describe 'attempts event signing is not enabled' do
+      it 'refuses an RSA key under 3072 bits in a datacenter' do
+        allow(Rails.env).to receive(:production?).and_return(true)
+        allow(Identity::Hostdata).to receive(:in_datacenter?).and_return(true)
+
+        expect do
+          subject.to_jwe(issuer: service_provider.issuer, public_key: attempts_api_public_key)
+        end.to raise_error(RuntimeError, /RSA-3072/)
+      end
+
       it 'returns a JWE for the event' do
         jwe = subject.to_jwe(issuer: service_provider.issuer, public_key: attempts_api_public_key)
 
         header_str, *_rest = JWE::Serialization::Compact.decode(jwe)
         headers = JSON.parse(header_str)
 
-        expect(headers['alg']).to eq('RSA-OAEP')
+        expect(headers['alg']).to eq('RSA-OAEP-256')
         expect(headers['kid']).to eq(JWT::JWK.new(attempts_api_public_key).kid)
 
         decrypted_jwe_payload = JWE.decrypt(jwe, attempts_api_private_key)
@@ -196,7 +205,7 @@ RSpec.describe AttemptsApi::AttemptEvent do
             attempts_api_public_key,
             typ: 'secevent+jwe',
             zip: 'DEF',
-            alg: 'RSA-OAEP',
+            alg: PartnerCrypto::JWE_LEGACY_ALG,
             enc: 'A256GCM',
           )
 

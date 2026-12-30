@@ -21,9 +21,9 @@ RSpec.describe OpenidConnect::JweEncryptor do
     expect(JWE.decrypt(jwe, private_key)).to eq(payload)
   end
 
-  it 'uses RSA-OAEP, A256GCM and DEFLATE, typed as a JWT and naming the key by thumbprint' do
+  it 'uses RSA-OAEP-256, A256GCM and DEFLATE, typed as a JWT and naming the key by thumbprint' do
     expect(header(jwe)).to eq(
-      'alg' => 'RSA-OAEP',
+      'alg' => 'RSA-OAEP-256',
       'enc' => 'A256GCM',
       'zip' => 'DEF',
       'typ' => 'JWT',
@@ -43,9 +43,16 @@ RSpec.describe OpenidConnect::JweEncryptor do
     it 'names the payload media type as cty and carries no typ' do
       header = JSON.parse(Base64.urlsafe_decode64(jwe.split('.').first))
 
-      expect(header).to include('cty' => 'image/jpeg', 'alg' => 'RSA-OAEP', 'enc' => 'A256GCM')
+      expect(header).to include('cty' => 'image/jpeg', 'alg' => 'RSA-OAEP-256', 'enc' => 'A256GCM')
       expect(header).not_to have_key('typ')
     end
+  end
+
+  it 'refuses the example RSA-2048 certificate in a datacenter' do
+    allow(Rails.env).to receive(:production?).and_return(true)
+    allow(Identity::Hostdata).to receive(:in_datacenter?).and_return(true)
+
+    expect { jwe }.to raise_error(RuntimeError, /RSA-3072.*ML-KEM/)
   end
 
   context 'with no registered certificate' do
